@@ -2,10 +2,11 @@ import json
 import os
 import sqlite3
 from contextlib import contextmanager
+from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional
 
-DEFAULT_DB_PATH = os.environ.get("GARUDASENSE_DB_PATH") or os.path.join(
-    os.path.dirname(os.path.abspath(__file__)), "garudasense.db"
+DEFAULT_DB_PATH = os.environ.get("GARUDASENSE_DB_PATH") or str(
+    Path(__file__).resolve().parent / "garudasense.db"
 )
 
 
@@ -174,12 +175,29 @@ class GarudaSenseDB:
                     alert_id TEXT NOT NULL,
                     action TEXT NOT NULL,
                     status TEXT NOT NULL DEFAULT '',
+                    prev_status TEXT NOT NULL DEFAULT '',
+                    new_status TEXT NOT NULL DEFAULT '',
+                    actor TEXT NOT NULL DEFAULT '',
                     officer_id TEXT NOT NULL DEFAULT '',
                     officer_notes TEXT NOT NULL DEFAULT '',
                     action_timestamp TEXT NOT NULL,
+                    timestamp_utc TEXT NOT NULL DEFAULT '',
                     payload TEXT NOT NULL DEFAULT '{}',
                     FOREIGN KEY (mission_id) REFERENCES missions(mission_id) ON DELETE CASCADE
                 )
+                """
+            )
+            audit_cols = {row["name"] for row in conn.execute("PRAGMA table_info(hitl_audit_log)").fetchall()}
+            for col_name in ("prev_status", "new_status", "actor", "timestamp_utc"):
+                if col_name not in audit_cols:
+                    conn.execute(f"ALTER TABLE hitl_audit_log ADD COLUMN {col_name} TEXT NOT NULL DEFAULT ''")
+            conn.execute(
+                """
+                UPDATE hitl_audit_log
+                SET new_status = CASE WHEN new_status = '' THEN status ELSE new_status END,
+                    actor = CASE WHEN actor = '' THEN officer_id ELSE actor END,
+                    timestamp_utc = CASE WHEN timestamp_utc = '' THEN action_timestamp ELSE timestamp_utc END
+                WHERE new_status = '' OR actor = '' OR timestamp_utc = ''
                 """
             )
             conn.execute("CREATE INDEX IF NOT EXISTS idx_hitl_alerts_mission ON hitl_alerts(mission_id)")
@@ -280,22 +298,33 @@ class GarudaSenseDB:
         officer_notes: str,
         action_timestamp: str,
         payload: Optional[Dict[str, Any]] = None,
+        prev_status: str = "",
+        new_status: Optional[str] = None,
+        actor: Optional[str] = None,
+        timestamp_utc: Optional[str] = None,
     ) -> None:
+        resolved_new = new_status if new_status is not None else status
+        resolved_actor = actor if actor is not None else officer_id
+        resolved_ts = timestamp_utc if timestamp_utc is not None else action_timestamp
         with self._connection(write=True) as conn:
             conn.execute(
                 """
                 INSERT INTO hitl_audit_log
-                (mission_id, alert_id, action, status, officer_id, officer_notes, action_timestamp, payload)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                (mission_id, alert_id, action, status, prev_status, new_status, actor, officer_id, officer_notes, action_timestamp, timestamp_utc, payload)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     mission_id,
                     alert_id,
                     action,
-                    status,
+                    resolved_new,
+                    prev_status,
+                    resolved_new,
+                    resolved_actor,
                     officer_id,
                     officer_notes,
                     action_timestamp,
+                    resolved_ts,
                     json.dumps(payload or {}),
                 ),
             )

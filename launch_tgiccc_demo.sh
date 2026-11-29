@@ -23,15 +23,17 @@ else
   echo "[2/4] Skipping pre-flight script (not found)."
 fi
 
-echo "[3/4] Starting GarudaSense Command Gateway on http://127.0.0.1:8000 ..."
-python -m uvicorn backend.app:app --host 127.0.0.1 --port 8000 &
-SERVER_PID=$!
-trap 'kill "$SERVER_PID" 2>/dev/null || true' EXIT
+if ! python scripts/preflight_tgiccc.py --running; then
+  echo "[3/4] Starting GarudaSense Command Gateway on http://127.0.0.1:8000 ..."
+  python -m uvicorn backend.app:app --host 127.0.0.1 --port 8000 &
+  SERVER_PID=$!
+  trap 'kill "$SERVER_PID" 2>/dev/null || true' EXIT
+fi
 
 echo "[4/4] Waiting for /healthz HTTP 200..."
 READY=0
 for _ in $(seq 1 30); do
-  if python -c "import urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=2).status == 200 else 1)" 2>/dev/null; then
+  if python scripts/preflight_tgiccc.py --running; then
     READY=1
     break
   fi
@@ -50,4 +52,4 @@ elif command -v open >/dev/null 2>&1; then
   open "http://127.0.0.1:8000" >/dev/null 2>&1 || true
 fi
 
-wait "$SERVER_PID"
+if [[ -n "${SERVER_PID:-}" ]]; then wait "$SERVER_PID"; fi

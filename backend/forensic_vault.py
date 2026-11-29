@@ -1,15 +1,38 @@
-import os
 import hashlib
 import io
 import json
+import os
 import re
 import sqlite3
-import tempfile
-from contextlib import contextmanager
-from threading import Lock
 from collections import deque
+from contextlib import contextmanager
 from datetime import datetime, timezone
-from typing import BinaryIO, Dict, Iterator, List, Optional, Any
+from pathlib import Path
+from threading import Lock
+from typing import Any, BinaryIO, Dict, Iterator, List, Optional
+
+
+@contextmanager
+def atomic_file_write(target_path: os.PathLike | str, binary: bool = True):
+    """Write atomically via a sibling <target>.tmp file, flush + fsync, then os.replace."""
+    dest = Path(target_path)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = dest.with_name(f"{dest.name}.tmp")
+    stream = open(tmp_path, "wb") if binary else open(tmp_path, "w", encoding="utf-8")
+    try:
+        with stream as handle:
+            yield handle
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_path, dest)
+    except Exception:
+        if tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
+        raise
+
 
 class BSA2023EvidenceVault:
     """Persist bundle digests and unsigned integrity manifests for later comparison."""
@@ -24,11 +47,11 @@ class BSA2023EvidenceVault:
         self.ring_buffer = deque(maxlen=max_frames)
         self.buffer_lock = Lock()
 
-        if storage_dir is None:
-            storage_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "evidence_storage")
-        self.storage_dir = storage_dir
-        os.makedirs(self.storage_dir, exist_ok=True)
-        self.registry_path = os.path.join(self.storage_dir, "sealed_manifests.sqlite3")
+        base_dir = Path(storage_dir) if storage_dir is not None else (Path(__file__).resolve().parent / "evidence_storage")
+        base_dir.mkdir(parents=True, exist_ok=True)
+        self.storage_dir_path = base_dir
+        self.storage_dir = str(base_dir)
+        self.registry_path = str(base_dir / "sealed_manifests.sqlite3")
         with self._connect_registry(write=True) as registry:
             registry.execute("CREATE TABLE IF NOT EXISTS records (id TEXT UNIQUE COLLATE NOCASE, manifest TEXT NOT NULL)")
 
@@ -81,28 +104,28 @@ class BSA2023EvidenceVault:
             frames = list(self.ring_buffer)
 
         with self._connect_registry(write=True) as registry:
-            if registry.execute("SELECT 1 FROM records WHERE id=?", (evidence_id,)).fetchone() or os.path.exists(
-                os.path.join(self.storage_dir, f"{evidence_id}_original.bin")
-            ):
+            bundle_path = self.storage_dir_path / f"{evidence_id}_original.bin"
+            manifest_path = self.storage_dir_path / f"{evidence_id}_manifest.json"
+            if registry.execute("SELECT 1 FROM records WHERE id=?", (evidence_id,)).fetchone() or bundle_path.exists():
                 raise FileExistsError("Evidence ID already exists.")
             if not frames:
                 raise ValueError("No frames available to seal.")
             latest = registry.execute("SELECT manifest FROM records ORDER BY rowid DESC LIMIT 1").fetchone()
             previous = json.loads(latest[0])["chained_ledger_sha256"] if latest else "0" * 64
-            path = None
+            wrote_bundle = False
+            wrote_manifest = False
             try:
                 bundle_hash = hashlib.sha256()
-                with tempfile.NamedTemporaryFile(dir=self.storage_dir, prefix=f"{evidence_id}_", suffix=".bin", delete=False) as bundle:
-                    path = bundle.name
+                size = 0
+                with atomic_file_write(bundle_path, binary=True) as bundle:
                     for frame in frames:
                         bundle.write(frame["bytes"])
                         bundle_hash.update(frame["bytes"])
                     size = bundle.tell()
-                    bundle.flush()
-                    os.fsync(bundle.fileno())
+                wrote_bundle = True
                 digest = bundle_hash.hexdigest()
-                frame_digest = hashlib.sha256("".join(f["hash"] for f in frames).encode()).hexdigest()
-                chain = hashlib.sha256(f"{previous}:{frame_digest}:{digest}:{self.device_serial_mac}".encode()).hexdigest()
+                frame_digest = hashlib.sha256("".join(f["hash"] for f in frames).encode("utf-8")).hexdigest()
+                chain = hashlib.sha256(f"{previous}:{frame_digest}:{digest}:{self.device_serial_mac}".encode("utf-8")).hexdigest()
                 first, last = frames[0], frames[-1]
                 elapsed = datetime.fromisoformat(last["ts"]) - datetime.fromisoformat(first["ts"])
                 record = {
@@ -124,12 +147,20 @@ class BSA2023EvidenceVault:
                     "sealed_utc": datetime.now(timezone.utc).isoformat(),
                     "requested_by": officer_id,
                     "custodian_notes": notes,
-                    "storage_files": {"original_file": os.path.basename(path)},
+                    "storage_files": {
+                        "original_file": bundle_path.name,
+                        "manifest_file": manifest_path.name,
+                    },
                 }
+                with atomic_file_write(manifest_path, binary=False) as mf:
+                    mf.write(json.dumps(record, indent=2) + "\n")
+                wrote_manifest = True
                 registry.execute("INSERT INTO records VALUES (?, ?)", (evidence_id, json.dumps(record)))
             except Exception:
-                if path is not None and os.path.exists(path):
-                    os.unlink(path)
+                if wrote_manifest and manifest_path.exists():
+                    manifest_path.unlink(missing_ok=True)
+                if wrote_bundle and bundle_path.exists():
+                    bundle_path.unlink(missing_ok=True)
                 raise
         return record
 
@@ -192,10 +223,10 @@ class BSA2023EvidenceVault:
         if self.get_sealed_certificate(evidence_id) is None:
             return {"status": "UNKNOWN_EVIDENCE_ID", "match": False, "message": "Unknown evidence record."}
         path = file_path or self.get_bundle_path(evidence_id)
-        if not path or not os.path.isfile(path):
+        if not path or not Path(path).is_file():
             return {"status": "FILE_NOT_FOUND_ON_DISK", "match": False, "message": "Stored evidence file unavailable."}
         with open(path, "rb") as source:
-            return self.verify_stream(evidence_id, source, os.path.basename(path))
+            return self.verify_stream(evidence_id, source, Path(path).name)
 
     def get_sealed_certificate(self, evidence_id: str) -> Optional[Dict[str, Any]]:
         with self._connect_registry() as registry:
@@ -205,7 +236,7 @@ class BSA2023EvidenceVault:
     def get_bundle_path(self, evidence_id: str) -> Optional[str]:
         record = self.get_sealed_certificate(evidence_id)
         if record:
-            return os.path.join(self.storage_dir, record["storage_files"]["original_file"])
+            return str(self.storage_dir_path / record["storage_files"]["original_file"])
         return None
 
     def get_all_sealed_evidence(self) -> List[Dict[str, Any]]:

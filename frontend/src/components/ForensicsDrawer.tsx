@@ -19,6 +19,10 @@ import {
   ShieldCheck,
   Loader2
 } from 'lucide-react';
+import { CopyButton, CopyableHash } from './CopyButton';
+import { FileDropzone } from './FileDropzone';
+import { validateUploadFile } from '../utils/fileValidation';
+import { useArmedConfirm } from '../utils/useArmedConfirm';
 
 interface Props {
   alerts: HitlAlert[];
@@ -151,14 +155,18 @@ export const ForensicsDrawer: React.FC<Props> = ({
     }
   };
 
+  const { armed: isPurgeArmed, handleStep: stepPurgeConfirm } = useArmedConfirm(3000);
+
   const handlePurgeClick = async () => {
     if (!onPurgeUnsealed || isPurging) return;
-    setIsPurging(true);
-    try {
-      await onPurgeUnsealed();
-    } finally {
-      setIsPurging(false);
-    }
+    await stepPurgeConfirm(async () => {
+      setIsPurging(true);
+      try {
+        await onPurgeUnsealed();
+      } finally {
+        setIsPurging(false);
+      }
+    });
   };
 
   const handleExportAar = async () => {
@@ -213,6 +221,14 @@ export const ForensicsDrawer: React.FC<Props> = ({
   const handleCreateTarget = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isRegistering) return;
+    if (targetPhoto) {
+      const err = validateUploadFile(targetPhoto, 'image');
+      if (err) {
+        setTargetError(err);
+        onNotify?.('error', err);
+        return;
+      }
+    }
     setTargetError(null);
     setIsRegistering(true);
     const fd = new FormData();
@@ -238,7 +254,11 @@ export const ForensicsDrawer: React.FC<Props> = ({
     }
   };
 
-  const pendingCount = alerts.filter(a => a.status === 'PENDING_CONFIRMATION').length;
+  const isPendingStatus = (status: HitlAlert['status']) =>
+    status === 'PENDING_CONFIRMATION' || status === 'PENDING_REVIEW';
+  const isDispatchableStatus = (status: HitlAlert['status']) =>
+    status === 'OFFICER_CONFIRMED' || status === 'DISPATCHED_DIAL112';
+  const pendingCount = alerts.filter(a => isPendingStatus(a.status)).length;
 
   return (
     <div className="bg-[var(--color-paper-2)] border-t border-[var(--color-rule)] text-xs select-none">
@@ -379,8 +399,9 @@ export const ForensicsDrawer: React.FC<Props> = ({
                       <div>
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className="font-medium text-[var(--color-ink)] text-xs font-mono tabular-nums">{alert.title}</span>
-                          <span className="text-[10px] px-1.5 py-0.5 rounded-[4px] bg-[var(--color-paper-2)] text-[var(--color-cool)] border border-[var(--color-rule)] font-mono tabular-nums">
-                            {alert.alert_id}
+                          <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-[4px] bg-[var(--color-paper-2)] text-[var(--color-cool)] border border-[var(--color-rule)] font-mono tabular-nums">
+                            <span>{alert.alert_id}</span>
+                            <CopyButton value={alert.alert_id} label="Alert ID" />
                           </span>
                           {(alert.occurrence_count ?? 1) > 1 && (
                             <span className="text-[10px] px-1.5 py-0.5 rounded-[4px] bg-amber-100 text-amber-800 border border-amber-300 font-semibold font-mono tabular-nums">
@@ -392,15 +413,15 @@ export const ForensicsDrawer: React.FC<Props> = ({
                             </span>
                           )}
                           <span className={`inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-[4px] font-medium border ${
-                            alert.status === 'PENDING_CONFIRMATION'
+                            isPendingStatus(alert.status)
                               ? 'bg-[var(--color-accent-soft)] text-[var(--color-accent)] border-[var(--color-accent)]'
-                              : alert.status === 'OFFICER_CONFIRMED'
+                              : isDispatchableStatus(alert.status)
                               ? 'bg-[var(--color-ok-soft)] text-[var(--color-ok)] border-[var(--color-ok)]'
                               : 'bg-[var(--color-paper-2)] text-[var(--color-muted)] border-[var(--color-rule)]'
                           }`}>
-                            {alert.status === 'PENDING_CONFIRMATION' ? (
+                            {isPendingStatus(alert.status) ? (
                               <AlertTriangle className="w-2.5 h-2.5" />
-                            ) : alert.status === 'OFFICER_CONFIRMED' ? (
+                            ) : isDispatchableStatus(alert.status) ? (
                               <CheckCircle className="w-2.5 h-2.5" />
                             ) : (
                               <XCircle className="w-2.5 h-2.5" />
@@ -428,7 +449,7 @@ export const ForensicsDrawer: React.FC<Props> = ({
                     </div>
 
                     {/* Officer Action Buttons */}
-                    {alert.status === 'PENDING_CONFIRMATION' ? (
+                    {isPendingStatus(alert.status) ? (
                       <div className="flex items-center gap-2">
                         <input
                           type="text"
@@ -462,7 +483,7 @@ export const ForensicsDrawer: React.FC<Props> = ({
                           Action recorded:{' '}
                           <span className="text-[var(--color-ink)] font-medium">{alert.officer_action}</span>
                         </div>
-                        {alert.status === 'OFFICER_CONFIRMED' && (
+                        {isDispatchableStatus(alert.status) && (
                           <>
                             <div className="flex flex-wrap items-center gap-1" title="TGiCCC MAOC Agencies">
                               {MAOC_AGENCIES.map((ag) => {
@@ -506,10 +527,15 @@ export const ForensicsDrawer: React.FC<Props> = ({
                         )}
                       </div>
                     )}
-                    {alert.status === 'OFFICER_CONFIRMED' && capDispatches[alert.alert_id] && (
+                    {isDispatchableStatus(alert.status) && capDispatches[alert.alert_id] && (
                       <div className="w-full mt-1.5 p-2 rounded border border-[var(--color-rule)] bg-[var(--color-paper-2)] text-[11px] font-mono tabular-nums text-[var(--color-ink)] overflow-x-auto">
-                        <div>
-                          CAP v1.2 · ID: <strong>{capDispatches[alert.alert_id].cap_json.identifier}</strong> · Sender: {capDispatches[alert.alert_id].cap_json.sender} · Severity: {capDispatches[alert.alert_id].cap_json.info.severity} · Urgency: {capDispatches[alert.alert_id].cap_json.info.urgency} · Sent (UTC):{' '}
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span>CAP v1.2 · ID:</span>
+                          <strong className="inline-flex items-center gap-1">
+                            <span>{capDispatches[alert.alert_id].cap_json.identifier}</span>
+                            <CopyButton value={capDispatches[alert.alert_id].cap_json.identifier} label="CAP v1.2 Alert ID" />
+                          </strong>
+                          <span>· Sender: {capDispatches[alert.alert_id].cap_json.sender} · Severity: {capDispatches[alert.alert_id].cap_json.info.severity} · Urgency: {capDispatches[alert.alert_id].cap_json.info.urgency} · Sent (UTC):</span>
                           <strong title={`IST: ${formatIstDateTime(capDispatches[alert.alert_id].cap_json.sent)}`}>
                             {formatUtcIso(capDispatches[alert.alert_id].cap_json.sent)}
                           </strong>
@@ -549,16 +575,22 @@ export const ForensicsDrawer: React.FC<Props> = ({
                 <div>
                   <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--color-rule)] pb-2.5 mb-3">
                     <div>
-                      <div className="text-xs font-medium text-[var(--color-ink)] flex items-center gap-2">
+                      <div className="text-xs font-medium text-[var(--color-ink)] flex flex-wrap items-center gap-2">
                         <Lock className="w-4 h-4 text-[var(--color-cool)]" />
                         <span>Sealed evidence: {sealedEvidence.evidence_id}</span>
+                        <CopyButton value={sealedEvidence.evidence_id} label="Evidence ID" />
                         <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-[4px] bg-[var(--color-ok-soft)] text-[var(--color-ok)] border border-[var(--color-ok)]">
                           <CheckCircle className="w-2.5 h-2.5 shrink-0" />
                           <span>Sealed</span>
                         </span>
                       </div>
-                      <div className="text-[11px] text-[var(--color-muted)] mt-0.5">
-                        {sealedEvidence.report_type}
+                      <div className="text-[11px] text-[var(--color-muted)] mt-0.5 flex flex-wrap items-center gap-1.5">
+                        <span>{sealedEvidence.report_type}</span>
+                        <span>·</span>
+                        <span className="inline-flex items-center gap-1 font-mono tabular-nums">
+                          <span>Mission: {sealedEvidence.mission_id}</span>
+                          <CopyButton value={sealedEvidence.mission_id} label="Mission ID" />
+                        </span>
                       </div>
                     </div>
 
@@ -607,13 +639,25 @@ export const ForensicsDrawer: React.FC<Props> = ({
                       </button>
                       {onPurgeUnsealed && (
                         <button
+                          type="button"
                           onClick={handlePurgeClick}
                           disabled={isPurging}
                           aria-busy={isPurging}
-                          className="flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-pill)] bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 font-medium transition-colors duration-150 disabled:opacity-50"
+                          title={isPurgeArmed ? 'Click again within 3s to confirm DPDP purge' : 'Purge unsealed PII & unconfirmed alerts'}
+                          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-pill)] border font-medium transition-colors duration-150 disabled:opacity-50 ${
+                            isPurgeArmed
+                              ? 'bg-red-600 hover:bg-red-700 text-white border-red-700 font-semibold shadow-xs'
+                              : 'bg-red-50 hover:bg-red-100 text-red-700 border-red-200'
+                          }`}
                         >
                           {isPurging && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                          <span>{isPurging ? 'Purging...' : 'Purge Unsealed PII (DPDP)'}</span>
+                          <span>
+                            {isPurging
+                              ? 'Purging...'
+                              : isPurgeArmed
+                              ? 'Confirm Purge?'
+                              : 'Purge Unsealed PII (DPDP)'}
+                          </span>
                         </button>
                       )}
                     </div>
@@ -621,16 +665,32 @@ export const ForensicsDrawer: React.FC<Props> = ({
 
                   {/* Hash Manifest Grid */}
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-[11px] measured">
-                    <div className="bg-[var(--color-paper-2)] p-2.5 rounded-[var(--radius-card)] border border-[var(--color-rule)]">
-                      <div className="text-[var(--color-muted)] text-[10px]">SHA-256 of frame digests</div>
-                      <div className="text-[var(--color-cool)] font-medium font-mono tabular-nums truncate mt-0.5">
-                        {sealedEvidence.merkle_root_sha256}
+                    <div className="bg-[var(--color-paper-2)] p-2.5 rounded-[var(--radius-card)] border border-[var(--color-rule)] space-y-1">
+                      <div className="text-[var(--color-muted)] text-[10px]">Merkle Root (SHA-256 of frame digests)</div>
+                      <div className="mt-0.5">
+                        <CopyableHash
+                          hash={sealedEvidence.merkle_root_sha256}
+                          label="Merkle root SHA-256"
+                          className="text-[var(--color-cool)] font-medium"
+                        />
+                      </div>
+                      <div className="text-[10px] text-[var(--color-muted)] flex items-center gap-1.5 pt-0.5">
+                        <span>Raw SHA-256:</span>
+                        <CopyableHash
+                          hash={sealedEvidence.raw_file_sha256}
+                          label="BSA-2023 SHA-256 hash"
+                          className="text-[var(--color-ink)] font-medium"
+                        />
                       </div>
                     </div>
                     <div className="bg-[var(--color-paper-2)] p-2.5 rounded-[var(--radius-card)] border border-[var(--color-rule)]">
                       <div className="text-[var(--color-muted)] text-[10px]">Chained forensic ledger hash</div>
-                      <div className="text-[var(--color-ok)] font-medium font-mono tabular-nums truncate mt-0.5">
-                        {sealedEvidence.chained_ledger_sha256}
+                      <div className="mt-0.5">
+                        <CopyableHash
+                          hash={sealedEvidence.chained_ledger_sha256}
+                          label="Chained ledger SHA-256"
+                          className="text-[var(--color-ok)] font-medium"
+                        />
                       </div>
                     </div>
                     <div className="bg-[var(--color-paper-2)] p-2.5 rounded-[var(--radius-card)] border border-[var(--color-rule)]">
@@ -680,13 +740,25 @@ export const ForensicsDrawer: React.FC<Props> = ({
                     </button>
                     {onPurgeUnsealed && (
                       <button
+                        type="button"
                         onClick={handlePurgeClick}
                         disabled={isPurging}
                         aria-busy={isPurging}
-                        className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-[var(--radius-pill)] bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 font-medium transition-colors duration-150 disabled:opacity-50"
+                        title={isPurgeArmed ? 'Click again within 3s to confirm DPDP purge' : 'Purge unsealed PII & unconfirmed alerts'}
+                        className={`inline-flex items-center gap-1.5 px-4 py-1.5 rounded-[var(--radius-pill)] border font-medium transition-colors duration-150 disabled:opacity-50 ${
+                          isPurgeArmed
+                            ? 'bg-red-600 hover:bg-red-700 text-white border-red-700 font-semibold shadow-xs'
+                            : 'bg-red-50 hover:bg-red-100 text-red-700 border-red-200'
+                        }`}
                       >
                         {isPurging && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                        <span>{isPurging ? 'Purging...' : 'Purge Unsealed PII (DPDP)'}</span>
+                        <span>
+                          {isPurging
+                            ? 'Purging...'
+                            : isPurgeArmed
+                            ? 'Confirm Purge?'
+                            : 'Purge Unsealed PII (DPDP)'}
+                        </span>
                       </button>
                     )}
                   </div>
@@ -866,11 +938,18 @@ export const ForensicsDrawer: React.FC<Props> = ({
 
               <div>
                 <label className="block text-[var(--color-muted)] mb-1">Reference Crop (HSV histogram extracted in RAM; image not stored)</label>
-                <input
-                  type="file"
-                  accept="image/jpeg,image/png"
-                  onChange={(e) => setTargetPhoto(e.target.files ? e.target.files[0] : null)}
-                  className="w-full text-xs text-[var(--color-muted)] file:mr-2 file:py-1 file:px-3 file:rounded-[var(--radius-pill)] file:border-0 file:text-xs file:bg-[var(--color-paper-3)] file:text-[var(--color-ink-2)] cursor-pointer"
+                <FileDropzone
+                  kind="image"
+                  accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
+                  file={targetPhoto}
+                  onFileSelect={setTargetPhoto}
+                  onValidationError={(msg) => {
+                    setTargetError(msg);
+                    onNotify?.('error', msg);
+                  }}
+                  label="Drag & drop suspect crop, or click to browse"
+                  hint=".jpg, .jpeg, .png, .webp · Max 10 MB"
+                  disabled={isRegistering}
                 />
               </div>
 

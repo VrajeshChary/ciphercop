@@ -5,9 +5,12 @@ import json
 import logging
 import math
 import os
+import re
 import time
+import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any, List, Optional, Tuple
 
 import cv2
@@ -16,7 +19,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
-from starlette.datastructures import MutableHeaders
+from starlette.datastructures import Headers, MutableHeaders
 
 from backend.homography_gis import project_fov_and_targets, validate_telemetry_kinematics
 from backend.routers import auth, forensics, media, missions as missions_router
@@ -38,12 +41,26 @@ from backend.state import (
 )
 
 OPENAPI_TAGS = [
-    {"name": "system", "description": "Gateway health & readiness probes."},
-    {"name": "auth", "description": "JWT authentication & TGICCC RBAC operator profiles."},
-    {"name": "missions", "description": "HITL alerts, CAP v1.2 Dial-112 dispatch, watchlist Re-ID, cross-drone handover, AAR PDF, & DPDP purge."},
-    {"name": "forensics", "description": "BSA-2023 Section 63(4) evidence sealing, PDF/clip export, & SHA-256 tamper verification."},
-    {"name": "media", "description": "Video source management, vision modes, optical-flow overlay, geofence, & demo controls."},
-    {"name": "telemetry", "description": "UAV kinematic telemetry ingestion, GPS spoofing guard, & live stream state."},
+    {
+        "name": "Auth",
+        "description": "JWT Bearer authentication and TGICCC role-based operator profiles (Operator, Supervisor, FSL Auditor).",
+    },
+    {
+        "name": "Missions & HITL",
+        "description": "Human-in-the-Loop (HITL) alert triage with strict state transitions, OASIS CAP v1.2 Dial-112 dispatch, watchlist Re-ID, cross-drone handover, AAR PDF export, and DPDP data-minimization purge.",
+    },
+    {
+        "name": "Forensics & BSA-63",
+        "description": "Bharatiya Sakshya Adhiniyam (BSA-2023) Section 63(4) evidence sealing, SHA-256 digest verification, PDF certificates, and raw frame bundle export.",
+    },
+    {
+        "name": "Media & Edge CV",
+        "description": "Edge CV video source selection, live webcam/RTSP failover, optical-flow/vision modes, virtual geofencing, UAV kinematic telemetry ingestion, and GPS spoofing protection.",
+    },
+    {
+        "name": "System Health",
+        "description": "Gateway readiness probes, detector backend status, and operational observability metrics.",
+    },
 ]
 
 @asynccontextmanager
@@ -64,24 +81,63 @@ async def lifespan(_fastapi_app: FastAPI):
         audit_logger.info("GATEWAY_SHUTDOWN")
 
 
+GARUDASENSE_API_DESCRIPTION = """
+**GarudaSense Tactical Command Gateway** powers edge-native aerial computer vision, crowd-crush risk analytics, Human-in-the-Loop (HITL) dispatch, and court-admissible digital forensics for Telangana Integrated Command & Control Centre (**TGICCC**) operations.
+
+### Authentication & RBAC
+- Control endpoints support **HTTP Bearer JWT** tokens issued via `POST /api/v1/auth/login` (`tgiccc_operator`, `tgiccc_supervisor`, or `fsl_auditor` roles) using `Authorization: Bearer <token>`.
+- Local evaluation mode (`GARUDASENSE_AUTH_MODE=demo`) preserves seeded operator audit attribution for single-workstation triage.
+
+### BSA-2023 Section 63(4) Digital Forensics
+- `POST /api/v1/evidence/seal/{mission_id}/{evidence_id}` atomically freezes volatile ring-buffer frames and telemetry snapshots (`temp -> fsync -> replace`), computing a cryptographic **SHA-256** digest and Merkle proof.
+- Produces admissible **BSA-2023 Section 63(4)** certificate PDFs and verifiable raw evidence bundles auditable via `/api/v1/evidence/verify` and `/api/v1/evidence/{evidence_id}/verify-original`.
+
+### OASIS CAP v1.2 Dial-112 Dispatch
+- Confirmed alerts advance strictly through a SQLite-audited state machine (`PENDING_REVIEW -> OFFICER_CONFIRMED -> DISPATCHED_DIAL112`).
+- `POST /api/v1/alerts/{alert_id}/dispatch_cap` generates standardized **OASIS Common Alerting Protocol (CAP v1.2)** XML payloads (`GET /api/v1/alerts/{alert_id}/cap.xml`) paired with nearest-unit FRV/2W dispatch telemetry.
+""".strip()
+
 app = FastAPI(
-    title="GarudaSense Tactical Command Gateway — CipherCop 2026",
-    description="Edge-Native Aerial Vision, Crowd Fluid Dynamics, NEXTGEN TGERSS CAP v1.2 & BSA-2023 Digital Evidence Vault",
+    title="GarudaSense Tactical Command Gateway",
+    summary="TGICCC Edge Aerial Vision, HITL OASIS CAP v1.2 Dispatch & BSA-2023 Digital Evidence API",
+    description=GARUDASENSE_API_DESCRIPTION,
     version="2.4.0",
     openapi_tags=OPENAPI_TAGS,
     lifespan=lifespan,
 )
 
 
+_REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{4,64}$")
+
+
+def _resolve_request_id(raw_header: Optional[str]) -> str:
+    candidate = (raw_header or "").strip()
+    if candidate and _REQUEST_ID_RE.fullmatch(candidate):
+        return candidate
+    return f"req-{uuid.uuid4().hex[:12]}"
+
+
+def _get_request_id(request: Request) -> str:
+    existing = getattr(request.state, "request_id", None)
+    if existing:
+        return str(existing)
+    resolved = _resolve_request_id(request.headers.get("X-Request-ID"))
+    request.state.request_id = resolved
+    return resolved
+
+
 @app.exception_handler(HTTPException)
 async def http_exception_handler(request: Request, exc: HTTPException):
+    req_id = _get_request_id(request)
     return JSONResponse(
         status_code=exc.status_code,
         content={
             "error": f"HTTP_{exc.status_code}",
             "detail": exc.detail,
+            "request_id": req_id,
             "timestamp_utc": datetime.now(timezone.utc).isoformat(),
         },
+        headers={"X-Request-ID": req_id},
     )
 
 
@@ -104,29 +160,41 @@ def _sanitize_validation_detail(value: Any) -> Any:
 
 @app.exception_handler(RequestValidationError)
 async def validation_exception_handler(request: Request, exc: RequestValidationError):
+    req_id = _get_request_id(request)
     return JSONResponse(
         status_code=422,
         content={
             "error": "VALIDATION_ERROR",
             "detail": _sanitize_validation_detail(exc.errors()),
+            "request_id": req_id,
             "timestamp_utc": datetime.now(timezone.utc).isoformat(),
         },
+        headers={"X-Request-ID": req_id},
     )
 
 
 @app.exception_handler(Exception)
 async def unhandled_exception_handler(request: Request, exc: Exception):
+    req_id = _get_request_id(request)
     stream_state["last_error_utc"] = datetime.now(timezone.utc).isoformat()
-    audit_logger.exception("UNHANDLED_ERROR path=%s", request.url.path)
-    logging.getLogger(__name__).exception("Unhandled error on %s", request.url.path)
+    audit_logger.exception(
+        "UNHANDLED_ERROR request_id=%s method=%s path=%s",
+        req_id,
+        request.method,
+        request.url.path,
+    )
+    logging.getLogger(__name__).exception("Unhandled error request_id=%s path=%s", req_id, request.url.path)
     return JSONResponse(
         status_code=500,
         content={
-            "error": "INTERNAL_SERVER_ERROR",
-            "detail": "An unexpected internal error occurred.",
+            "error": "INTERNAL_ERROR",
+            "request_id": req_id,
+            "detail": "Unexpected server error",
             "timestamp_utc": datetime.now(timezone.utc).isoformat(),
         },
+        headers={"X-Request-ID": req_id},
     )
+
 
 app.add_middleware(
     CORSMiddleware,
@@ -138,6 +206,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["X-Request-ID", "Content-Disposition"],
 )
 
 
@@ -170,7 +239,49 @@ class SecurityHeadersMiddleware:
         await self.app(scope, receive, send_with_headers)
 
 
+class RequestCorrelationMiddleware:
+    """Assign/propagate X-Request-ID and emit structured HTTP access logs to garudasense.log."""
+
+    def __init__(self, asgi_app):
+        self.app = asgi_app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        req_headers = Headers(scope=scope)
+        request_id = _resolve_request_id(req_headers.get("X-Request-ID"))
+        scope.setdefault("state", {})["request_id"] = request_id
+        method = str(scope.get("method", "GET"))
+        path = str(scope.get("path", "/"))
+        started = time.perf_counter()
+        status_code = 500
+
+        async def send_with_correlation(message):
+            nonlocal status_code
+            if message["type"] == "http.response.start":
+                status_code = int(message.get("status", 500))
+                headers = MutableHeaders(scope=message)
+                headers["X-Request-ID"] = request_id
+            await send(message)
+
+        try:
+            await self.app(scope, receive, send_with_correlation)
+        finally:
+            duration_ms = (time.perf_counter() - started) * 1000.0
+            audit_logger.info(
+                "HTTP_REQUEST request_id=%s method=%s path=%s status_code=%s duration_ms=%.2f",
+                request_id,
+                method,
+                path,
+                status_code,
+                duration_ms,
+            )
+
+
 app.add_middleware(SecurityHeadersMiddleware)
+app.add_middleware(RequestCorrelationMiddleware)
 
 app.include_router(auth.router)
 app.include_router(missions_router.router)
@@ -180,17 +291,18 @@ app.include_router(media.router)
 
 def _dir_size_bytes(path: str) -> int:
     total = 0
-    if os.path.isdir(path):
-        for root_dir, _, files in os.walk(path):
-            for fname in files:
+    root = Path(path)
+    if root.is_dir():
+        for entry in root.rglob("*"):
+            if entry.is_file():
                 try:
-                    total += os.path.getsize(os.path.join(root_dir, fname))
+                    total += entry.stat().st_size
                 except OSError:
                     pass
     return total
 
 
-@app.get("/healthz", tags=["system"], response_model=HealthzResponse, summary="Gateway health & detector backend check")
+@app.get("/healthz", tags=["System Health"], response_model=HealthzResponse, summary="Gateway health & detector backend check")
 def healthz():
     db_health = db.get_health_details()
     return {
@@ -208,7 +320,7 @@ def healthz():
     }
 
 
-@app.get("/api/v1/system/metrics", tags=["system"], response_model=SystemMetricsResponse, summary="Operational observability & resource telemetry")
+@app.get("/api/v1/system/metrics", tags=["System Health"], response_model=SystemMetricsResponse, summary="Operational observability & resource telemetry")
 def system_metrics():
     active_vault = get_vault()
     buf_count = len(active_vault.ring_buffer)
@@ -343,7 +455,7 @@ def next_payload(mission_id: str):
         return payload
 
 
-@app.get("/api/v1/telemetry/latest", tags=["telemetry"], responses={503: {"model": ErrorResponse}}, summary="Fetch latest processed telemetry & frame packet")
+@app.get("/api/v1/telemetry/latest", tags=["Media & Edge CV"], responses={503: {"model": ErrorResponse}}, summary="Fetch latest processed telemetry & frame packet")
 def get_latest_telemetry():
     try:
         return next_payload("M-HYD-2026-01")
@@ -380,7 +492,7 @@ async def websocket_live_stream(websocket: WebSocket, mission_id: str):
         stream_state["active_ws_clients"] = max(0, int(stream_state.get("active_ws_clients", 1)) - 1)
 
 
-@app.post("/api/v1/telemetry", tags=["telemetry"], summary="Ingest UAV telemetry with kinematic GPS spoofing guard")
+@app.post("/api/v1/telemetry", tags=["Media & Edge CV"], summary="Ingest UAV telemetry with kinematic GPS spoofing guard")
 def ingest_telemetry_packet(packet: TelemetryPacket):
     """Project a caller-supplied packet with kinematic GPS spoofing/anomaly guard."""
     prev_telem = stream_state.get("last_valid_telemetry")
@@ -445,12 +557,12 @@ def ingest_telemetry_packet(packet: TelemetryPacket):
     }
 
 
-@app.post("/api/v1/telemetry/step", tags=["telemetry"], summary="Advance telemetry stream by one frame")
+@app.post("/api/v1/telemetry/step", tags=["Media & Edge CV"], summary="Advance telemetry stream by one frame")
 def step_telemetry():
     """Advances telemetry stream by one frame and returns the processed frame payload."""
     return get_latest_telemetry()
 
 
-FRONTEND_DIST = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "frontend", "dist")
-if os.path.exists(FRONTEND_DIST):
+FRONTEND_DIST = str(Path(__file__).resolve().parent.parent / "frontend" / "dist")
+if Path(FRONTEND_DIST).exists():
     app.mount("/", StaticFiles(directory=FRONTEND_DIST, html=True), name="frontend")

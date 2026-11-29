@@ -50,8 +50,8 @@ def metrics(counts):
 
 
 class ObservedPipeline(RealVideoCVPipeline):
-    def detect_pedestrians(self, frame):
-        self.detections = super().detect_pedestrians(frame)
+    def detect_pedestrians(self, frame, **options):
+        self.detections = super().detect_pedestrians(frame, **options)
         return self.detections
 
 

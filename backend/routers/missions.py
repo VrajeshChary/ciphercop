@@ -4,6 +4,7 @@ import time
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from io import BytesIO
+from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
 import cv2
@@ -38,10 +39,11 @@ from backend.state import (
     purge_unsealed_mission_data,
     record_deduplicated_alert,
     stream_state,
+    validate_alert_transition,
     watchlists,
 )
 
-router = APIRouter(tags=["missions"])
+router = APIRouter(tags=["Missions & HITL"])
 
 
 ALLOWED_MAOC_AGENCIES = (
@@ -179,18 +181,18 @@ def _build_cap_v12(alert: Dict[str, Any], agencies: Optional[list[str]] = None) 
     return cap_json, cap_xml, unit_assignment
 
 
-@router.get("/api/v1/missions")
+@router.get("/api/v1/missions", summary="List active missions and operational metadata")
 def list_missions():
     return list(missions.values())
 
 
-@router.get("/api/v1/missions/{mission_id}/alerts")
+@router.get("/api/v1/missions/{mission_id}/alerts", summary="List mission alerts and active telemetry snapshots")
 def get_alerts(mission_id: str):
     mission_id = validate_safe_id(mission_id, "mission_id")
     return get_hitl_alerts().get(mission_id, [])
 
 
-@router.post("/api/v1/missions/{mission_id}/alerts/{alert_id}/action")
+@router.post("/api/v1/missions/{mission_id}/alerts/{alert_id}/action", summary="Confirm or dismiss HITL alert under strict state-machine validation")
 def action_alert(mission_id: str, alert_id: str, payload: AlertActionRequest, user: Dict = Depends(get_current_user)):
     mission_id = validate_safe_id(mission_id, "mission_id")
     alert_id = validate_safe_id(alert_id, "alert_id")
@@ -200,20 +202,27 @@ def action_alert(mission_id: str, alert_id: str, payload: AlertActionRequest, us
         raise HTTPException(status_code=404, detail="Alert not found")
 
     status_mapped = "OFFICER_CONFIRMED" if payload.action.upper() == "CONFIRM" else "OFFICER_DISMISSED"
+    prev_status = validate_alert_transition(str(target_alert.get("status", "")), status_mapped)
+    action_ts = datetime.now(timezone.utc).isoformat()
+    actor = str(user.get("username", "operator"))
     target_alert["status"] = status_mapped
     target_alert["officer_action"] = payload.action.upper()
     target_alert["officer_notes"] = payload.officer_notes.strip()
     target_alert["action_taken_by"] = f"{user['full_name']} ({user['designation']})"
-    target_alert["action_timestamp"] = datetime.now(timezone.utc).isoformat()
+    target_alert["action_timestamp"] = action_ts
     db.save_alert(mission_id, target_alert)
     db.log_hitl_action(
         mission_id=mission_id,
         alert_id=alert_id,
         action=payload.action.upper(),
         status=status_mapped,
-        officer_id=user.get("username", "operator"),
+        prev_status=prev_status,
+        new_status=status_mapped,
+        actor=actor,
+        officer_id=actor,
         officer_notes=target_alert["officer_notes"],
-        action_timestamp=target_alert["action_timestamp"],
+        action_timestamp=action_ts,
+        timestamp_utc=action_ts,
         payload=target_alert,
     )
     audit_logger.info(
@@ -243,13 +252,12 @@ def dispatch_cap_alert(alert_id: str, payload: Optional[CapDispatchRequest] = Bo
             break
     if not target_alert:
         raise HTTPException(status_code=404, detail="Alert not found")
-    if target_alert.get("status") != "OFFICER_CONFIRMED":
-        raise HTTPException(status_code=409, detail="Alert must be OFFICER_CONFIRMED before CAP v1.2 dispatch.")
 
-    # Idempotent guard: return existing CAP v1.2 dispatch packet cleanly without duplicating audit rows
+    curr_status = str(target_alert.get("status", "")).strip().upper()
     existing_cap_json = target_alert.get("cap_dispatch")
     existing_cap_xml = target_alert.get("cap_xml")
-    if existing_cap_json and existing_cap_xml:
+    # Idempotent guard: repeat CAP dispatch on an already-dispatched alert returns cached packet.
+    if curr_status == "DISPATCHED_DIAL112" and existing_cap_json and existing_cap_xml:
         meta = target_alert.get("cap_dispatch_meta") or {}
         if not meta:
             params = {
@@ -276,10 +284,14 @@ def dispatch_cap_alert(alert_id: str, payload: Optional[CapDispatchRequest] = Bo
             "xml_download_url": f"/api/v1/alerts/{alert_id}/cap.xml",
         }
 
+    prev_status = validate_alert_transition(curr_status, "DISPATCHED_DIAL112")
     requested_agencies = payload.agencies if payload else None
     resolved_agencies = _resolve_maoc_agencies(target_alert, requested_agencies)
     cap_json, cap_xml, unit_assignment = _build_cap_v12(target_alert, agencies=resolved_agencies)
     stream_state["active_dispatch_route"] = unit_assignment
+    dispatch_ts = datetime.now(timezone.utc).isoformat()
+    actor = str(target_alert.get("action_taken_by") or "operator")
+    target_alert["status"] = "DISPATCHED_DIAL112"
     target_alert["cap_dispatch"] = cap_json
     target_alert["cap_xml"] = cap_xml
     target_alert["cap_dispatch_meta"] = {
@@ -294,10 +306,14 @@ def dispatch_cap_alert(alert_id: str, payload: Optional[CapDispatchRequest] = Bo
             mission_id=target_mission_id,
             alert_id=alert_id,
             action="CAP_DISPATCH",
-            status=str(target_alert.get("status", "OFFICER_CONFIRMED")),
-            officer_id=str(target_alert.get("action_taken_by", "operator")),
+            status="DISPATCHED_DIAL112",
+            prev_status=prev_status,
+            new_status="DISPATCHED_DIAL112",
+            actor=actor,
+            officer_id=actor,
             officer_notes=f"Unit {unit_assignment['assigned_unit']} ({', '.join(resolved_agencies)})",
-            action_timestamp=datetime.now(timezone.utc).isoformat(),
+            action_timestamp=dispatch_ts,
+            timestamp_utc=dispatch_ts,
             payload={"assigned_unit": unit_assignment["assigned_unit"], "maoc_agencies": resolved_agencies},
         )
     audit_logger.info(
@@ -321,7 +337,7 @@ def dispatch_cap_alert(alert_id: str, payload: Optional[CapDispatchRequest] = Bo
     }
 
 
-@router.get("/api/v1/alerts/{alert_id}/cap.xml")
+@router.get("/api/v1/alerts/{alert_id}/cap.xml", summary="Export OASIS CAP v1.2 XML alert payload")
 def download_cap_xml(alert_id: str):
     alert_id = validate_safe_id(alert_id, "alert_id")
     target_alert = None
@@ -338,14 +354,14 @@ def download_cap_xml(alert_id: str):
     )
 
 
-@router.get("/api/v1/missions/{mission_id}/watchlist")
+@router.get("/api/v1/missions/{mission_id}/watchlist", summary="List enrolled Re-ID watchlist targets for mission")
 def get_watchlist(mission_id: str):
     mission_id = validate_safe_id(mission_id, "mission_id")
     wl = watchlists.get(mission_id, {})
     return list(wl.values())
 
 
-@router.post("/api/v1/missions/{mission_id}/watchlist")
+@router.post("/api/v1/missions/{mission_id}/watchlist", summary="Enroll Re-ID target photo onto mission watchlist")
 async def add_watchlist_target(
     mission_id: str,
     target_id: str = Form(...),
@@ -407,14 +423,14 @@ async def add_watchlist_target(
     return {"status": "registered", "target": record}
 
 
-@router.post("/api/v1/missions/{mission_id}/handover")
+@router.post("/api/v1/missions/{mission_id}/handover", summary="Execute cross-drone suspect track handover")
 def handover_drone_reid(mission_id: str, req: HandoverRequest):
     mission_id = validate_safe_id(mission_id, "mission_id")
     if mission_id not in missions:
         raise HTTPException(status_code=404, detail="Mission not found")
-    safe_name = os.path.basename(req.target_video)
-    dest_path = os.path.join(MEDIA_DIR, safe_name)
-    if not os.path.isfile(dest_path):
+    safe_name = Path(req.target_video).name
+    dest_path = Path(MEDIA_DIR) / safe_name
+    if not dest_path.is_file():
         raise HTTPException(status_code=404, detail=f"Target video {safe_name} not found")
 
     mission_wl = watchlists.setdefault(mission_id, {})
@@ -481,7 +497,7 @@ def handover_drone_reid(mission_id: str, req: HandoverRequest):
     }
 
 
-@router.get("/api/v1/missions/{mission_id}/aar.pdf")
+@router.get("/api/v1/missions/{mission_id}/aar.pdf", summary="Generate mission After-Action Report (AAR) PDF with HITL audit trail")
 def download_mission_aar_pdf(mission_id: str):
     mission_id = validate_safe_id(mission_id, "mission_id")
     if not HAS_REPORTLAB:
@@ -491,8 +507,32 @@ def download_mission_aar_pdf(mission_id: str):
 
     mission_info = missions[mission_id]
     mission_alerts = list(get_hitl_alerts().get(mission_id, []))
+    alerts_by_id = {a.get("alert_id"): a for a in mission_alerts if a.get("alert_id")}
+    audit_rows = list(reversed(db.load_hitl_audit_log(mission_id)))
     events = []
+    logged_alert_ids = set()
+    for row in audit_rows:
+        aid = str(row.get("alert_id", ""))
+        logged_alert_ids.add(aid)
+        prev_st = str(row.get("prev_status") or "").strip()
+        new_st = str(row.get("new_status") or row.get("status") or "").strip()
+        actor = str(row.get("actor") or row.get("officer_id") or "operator")
+        ts = str(row.get("timestamp_utc") or row.get("action_timestamp") or "")
+        transition_str = f"{prev_st} -> {new_st}" if prev_st else new_st
+        summary = f"{transition_str} · Action: {row.get('action', '')} · Actor: {actor}"
+        if row.get("officer_notes"):
+            summary += f" (Note: {row['officer_notes']})"
+        alert_obj = alerts_by_id.get(aid) or {}
+        type_label = alert_obj.get("type", row.get("action", "AUDIT"))
+        events.append({
+            "timestamp": ts,
+            "type_id": f"{type_label} / {aid}",
+            "summary": summary,
+        })
+
     for a in sorted(mission_alerts, key=lambda x: x.get("timestamp_utc", "")):
+        if a.get("alert_id") in logged_alert_ids:
+            continue
         cap = a.get("cap_dispatch") or {}
         cap_params = {p["valueName"]: p["value"] for p in (cap.get("info") or {}).get("parameter", [])}
         summary = f"{a.get('status')} · {a.get('title')}"

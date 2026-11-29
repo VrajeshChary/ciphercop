@@ -1,5 +1,6 @@
 """Refresh the local finale kit and package the current workspace with provenance."""
 
+import argparse
 import hashlib
 import json
 import shutil
@@ -19,25 +20,42 @@ def git(*args):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--audit-bundle", action="store_true",
+                        help="Create a separate presentation archive and leave the historical kit intact")
+    audit = parser.parse_args().audit_bundle
+    audit_dir = DELIVERABLES / "verification" / "presentation-audit"
+    archive = audit_dir / "GarudaSense-Presentation-Source.zip" if audit else ARCHIVE
+    manifest_file = audit_dir / "SOURCE_MANIFEST.json" if audit else MANIFEST
     deck = DELIVERABLES / "GarudaSense_CipherCop2026_Hacksmiths_United.pptx"
-    report = DELIVERABLES / "verification" / "visdrone-release"
+    if audit:
+        deck = audit_dir / "GarudaSense-Presentation.pptx"
+    report = DELIVERABLES / "verification" / "visdrone-replay-recovery"
     dist = ROOT / "frontend" / "dist"
     for required in (deck, report / "README.md", report / "metrics.json", dist / "index.html"):
         if not required.is_file():
             raise FileNotFoundError(required)
 
-    shutil.copy2(deck, KIT / deck.name)
-    for doc in (ROOT / "docs").glob("*.md"):
-        shutil.copy2(doc, KIT / "docs" / doc.name)
+    if not audit:
+        shutil.copy2(deck, KIT / deck.name)
+        for doc in (ROOT / "docs").glob("*.md"):
+            shutil.copy2(doc, KIT / "docs" / doc.name)
 
     paths = {ROOT / name for name in git("ls-files", "-z").split("\0") if name}
-    paths.update((Path(__file__).resolve(),))
+    # New components can be imported by tracked code before the next commit.
+    source_roots = ["frontend/src", "backend", "tests", "benchmarks", "scripts"]
+    for name in git("ls-files", "--others", "--exclude-standard", "-z", "--", *source_roots).split("\0"):
+        if name and Path(name).suffix in {".tsx", ".ts", ".css", ".py", ".json", ".sh"}:
+            paths.add(ROOT / name)
+    if audit:
+        paths = {p for p in paths if not p.is_relative_to(DELIVERABLES)}
+        paths.update((deck, audit_dir / "README.md"))
+    else:
+        paths.discard(MANIFEST)
     for folder in (dist, report):
         paths.update(path for path in folder.rglob("*") if path.is_file())
-    paths.discard(MANIFEST)
-    paths.discard(ARCHIVE)
     digests = {}
-    temporary = ARCHIVE.with_suffix(".tmp")
+    temporary = archive.with_suffix(".tmp")
     with ZipFile(temporary, "w", ZIP_DEFLATED, compresslevel=3) as bundle:
         for file in sorted(paths):
             relative = file.relative_to(ROOT).as_posix()
@@ -52,9 +70,9 @@ def main():
         corrupt = bundle.testzip()
         if corrupt is not None:
             raise ValueError(f"Corrupt archive entry: {corrupt}")
-    temporary.replace(ARCHIVE)
-    MANIFEST.write_text(text, encoding="utf-8")
-    print(f"Packaged {len(digests)} files in {ARCHIVE}")
+    temporary.replace(archive)
+    manifest_file.write_text(text, encoding="utf-8")
+    print(f"Packaged {len(digests)} files in {archive}")
 
 
 if __name__ == "__main__":

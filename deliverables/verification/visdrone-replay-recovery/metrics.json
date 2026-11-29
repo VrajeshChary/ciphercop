@@ -1,0 +1,1168 @@
+{
+  "uav0000086_00000_v": {
+    "before": {
+      "tp": 15824,
+      "fp": 3058,
+      "fn": 4081,
+      "precision": 0.8380468170744625,
+      "recall": 0.7949761366490832,
+      "f1": 0.8159434862196097,
+      "labeled": 19905,
+      "first": 65,
+      "last": 464,
+      "frames": 400,
+      "seconds": 26.511446300001808,
+      "fps": 15.087822651153239,
+      "groups": {
+        "small": {
+          "hit": 1138,
+          "labeled": 1870,
+          "recall": 0.6085561497326203
+        },
+        "partial": {
+          "hit": 4714,
+          "labeled": 6700,
+          "recall": 0.7035820895522388
+        },
+        "heavy": {
+          "hit": 680,
+          "labeled": 1531,
+          "recall": 0.4441541476159373
+        },
+        "any_occlusion": {
+          "hit": 5394,
+          "labeled": 8231,
+          "recall": 0.6553274207265217
+        },
+        "small_occluded": {
+          "hit": 632,
+          "labeled": 1156,
+          "recall": 0.5467128027681661
+        }
+      },
+      "detector": "edgefirst-yolov8s-openvino-int8-cpu",
+      "frame_methods": {
+        "detector": 134,
+        "optical_flow_and_patch_check": 266
+      },
+      "torch_threads": 10,
+      "opencv_threads": 1,
+      "torch": "2.10.0+cpu",
+      "ultralytics": "8.4.21",
+      "opencv": "4.13.0"
+    },
+    "after": {
+      "tp": 15824,
+      "fp": 3058,
+      "fn": 4081,
+      "precision": 0.8380468170744625,
+      "recall": 0.7949761366490832,
+      "f1": 0.8159434862196097,
+      "labeled": 19905,
+      "first": 65,
+      "last": 464,
+      "frames": 400,
+      "seconds": 25.54340200000115,
+      "fps": 15.659621220383329,
+      "groups": {
+        "small": {
+          "hit": 1138,
+          "labeled": 1870,
+          "recall": 0.6085561497326203
+        },
+        "partial": {
+          "hit": 4714,
+          "labeled": 6700,
+          "recall": 0.7035820895522388
+        },
+        "heavy": {
+          "hit": 680,
+          "labeled": 1531,
+          "recall": 0.4441541476159373
+        },
+        "any_occlusion": {
+          "hit": 5394,
+          "labeled": 8231,
+          "recall": 0.6553274207265217
+        },
+        "small_occluded": {
+          "hit": 632,
+          "labeled": 1156,
+          "recall": 0.5467128027681661
+        }
+      },
+      "detector": "edgefirst-yolov8s-openvino-int8-cpu",
+      "frame_methods": {
+        "detector": 134,
+        "optical_flow_and_patch_check": 266
+      },
+      "torch_threads": 10,
+      "opencv_threads": 1,
+      "torch": "2.10.0+cpu",
+      "ultralytics": "8.4.21",
+      "opencv": "4.13.0"
+    },
+    "recovered": 0,
+    "lost": 0
+  },
+  "uav0000339_00001_v": {
+    "after": {
+      "tp": 3226,
+      "fp": 1549,
+      "fn": 2257,
+      "precision": 0.6756020942408377,
+      "recall": 0.5883640342877986,
+      "f1": 0.6289725092610645,
+      "labeled": 5483,
+      "first": 1,
+      "last": 275,
+      "frames": 275,
+      "seconds": 14.528710300000967,
+      "fps": 18.928039331886307,
+      "groups": {
+        "small": {
+          "hit": 133,
+          "labeled": 561,
+          "recall": 0.23707664884135474
+        },
+        "partial": {
+          "hit": 1676,
+          "labeled": 3397,
+          "recall": 0.4933765086841331
+        },
+        "heavy": {
+          "hit": 71,
+          "labeled": 272,
+          "recall": 0.2610294117647059
+        },
+        "any_occlusion": {
+          "hit": 1747,
+          "labeled": 3669,
+          "recall": 0.476151539929136
+        },
+        "small_occluded": {
+          "hit": 98,
+          "labeled": 396,
+          "recall": 0.2474747474747475
+        }
+      },
+      "detector": "edgefirst-yolov8s-openvino-int8-cpu",
+      "frame_methods": {
+        "detector": 92,
+        "optical_flow_and_patch_check": 183
+      },
+      "torch_threads": 10,
+      "opencv_threads": 1,
+      "torch": "2.10.0+cpu",
+      "ultralytics": "8.4.21",
+      "opencv": "4.13.0"
+    },
+    "before": {
+      "tp": 3226,
+      "fp": 1549,
+      "fn": 2257,
+      "precision": 0.6756020942408377,
+      "recall": 0.5883640342877986,
+      "f1": 0.6289725092610645,
+      "labeled": 5483,
+      "first": 1,
+      "last": 275,
+      "frames": 275,
+      "seconds": 18.530085500005953,
+      "fps": 14.840730227602656,
+      "groups": {
+        "small": {
+          "hit": 133,
+          "labeled": 561,
+          "recall": 0.23707664884135474
+        },
+        "partial": {
+          "hit": 1676,
+          "labeled": 3397,
+          "recall": 0.4933765086841331
+        },
+        "heavy": {
+          "hit": 71,
+          "labeled": 272,
+          "recall": 0.2610294117647059
+        },
+        "any_occlusion": {
+          "hit": 1747,
+          "labeled": 3669,
+          "recall": 0.476151539929136
+        },
+        "small_occluded": {
+          "hit": 98,
+          "labeled": 396,
+          "recall": 0.2474747474747475
+        }
+      },
+      "detector": "edgefirst-yolov8s-openvino-int8-cpu",
+      "frame_methods": {
+        "detector": 92,
+        "optical_flow_and_patch_check": 183
+      },
+      "torch_threads": 10,
+      "opencv_threads": 1,
+      "torch": "2.10.0+cpu",
+      "ultralytics": "8.4.21",
+      "opencv": "4.13.0"
+    },
+    "recovered": 0,
+    "lost": 0
+  },
+  "uav0000137_00458_v": {
+    "after": {
+      "tp": 7351,
+      "fp": 3793,
+      "fn": 1948,
+      "precision": 0.6596374730796841,
+      "recall": 0.7905151091515217,
+      "f1": 0.7191703761678814,
+      "labeled": 9299,
+      "first": 1,
+      "last": 233,
+      "frames": 233,
+      "seconds": 22.74885010000071,
+      "fps": 10.242275938157979,
+      "groups": {
+        "small": {
+          "hit": 9,
+          "labeled": 31,
+          "recall": 0.2903225806451613
+        },
+        "partial": {
+          "hit": 5780,
+          "labeled": 7416,
+          "recall": 0.7793959007551241
+        },
+        "heavy": {
+          "hit": 2,
+          "labeled": 37,
+          "recall": 0.05405405405405406
+        },
+        "any_occlusion": {
+          "hit": 5782,
+          "labeled": 7453,
+          "recall": 0.7757949818864887
+        },
+        "small_occluded": {
+          "hit": 7,
+          "labeled": 24,
+          "recall": 0.2916666666666667
+        }
+      },
+      "detector": "edgefirst-yolov8s-openvino-int8-cpu",
+      "frame_methods": {
+        "detector": 78,
+        "optical_flow_and_patch_check": 155
+      },
+      "torch_threads": 10,
+      "opencv_threads": 1,
+      "torch": "2.10.0+cpu",
+      "ultralytics": "8.4.21",
+      "opencv": "4.13.0"
+    },
+    "before": {
+      "tp": 7351,
+      "fp": 3793,
+      "fn": 1948,
+      "precision": 0.6596374730796841,
+      "recall": 0.7905151091515217,
+      "f1": 0.7191703761678814,
+      "labeled": 9299,
+      "first": 1,
+      "last": 233,
+      "frames": 233,
+      "seconds": 26.13016869999865,
+      "fps": 8.916896123981475,
+      "groups": {
+        "small": {
+          "hit": 9,
+          "labeled": 31,
+          "recall": 0.2903225806451613
+        },
+        "partial": {
+          "hit": 5780,
+          "labeled": 7416,
+          "recall": 0.7793959007551241
+        },
+        "heavy": {
+          "hit": 2,
+          "labeled": 37,
+          "recall": 0.05405405405405406
+        },
+        "any_occlusion": {
+          "hit": 5782,
+          "labeled": 7453,
+          "recall": 0.7757949818864887
+        },
+        "small_occluded": {
+          "hit": 7,
+          "labeled": 24,
+          "recall": 0.2916666666666667
+        }
+      },
+      "detector": "edgefirst-yolov8s-openvino-int8-cpu",
+      "frame_methods": {
+        "detector": 78,
+        "optical_flow_and_patch_check": 155
+      },
+      "torch_threads": 10,
+      "opencv_threads": 1,
+      "torch": "2.10.0+cpu",
+      "ultralytics": "8.4.21",
+      "opencv": "4.13.0"
+    },
+    "recovered": 0,
+    "lost": 0
+  },
+  "uav0000305_00000_v": {
+    "after": {
+      "tp": 393,
+      "fp": 954,
+      "fn": 210,
+      "precision": 0.29175946547884185,
+      "recall": 0.6517412935323383,
+      "f1": 0.40307692307692305,
+      "labeled": 603,
+      "first": 1,
+      "last": 184,
+      "frames": 184,
+      "seconds": 9.366163900002903,
+      "fps": 19.645182591769824,
+      "groups": {
+        "small": {
+          "hit": 316,
+          "labeled": 514,
+          "recall": 0.6147859922178989
+        },
+        "partial": {
+          "hit": 9,
+          "labeled": 45,
+          "recall": 0.2
+        },
+        "heavy": {
+          "hit": 0,
+          "labeled": 0,
+          "recall": null
+        },
+        "any_occlusion": {
+          "hit": 9,
+          "labeled": 45,
+          "recall": 0.2
+        },
+        "small_occluded": {
+          "hit": 9,
+          "labeled": 45,
+          "recall": 0.2
+        }
+      },
+      "detector": "edgefirst-yolov8s-openvino-int8-cpu",
+      "frame_methods": {
+        "detector": 62,
+        "optical_flow_and_patch_check": 122
+      },
+      "torch_threads": 10,
+      "opencv_threads": 1,
+      "torch": "2.10.0+cpu",
+      "ultralytics": "8.4.21",
+      "opencv": "4.13.0"
+    },
+    "before": {
+      "tp": 393,
+      "fp": 954,
+      "fn": 210,
+      "precision": 0.29175946547884185,
+      "recall": 0.6517412935323383,
+      "f1": 0.40307692307692305,
+      "labeled": 603,
+      "first": 1,
+      "last": 184,
+      "frames": 184,
+      "seconds": 7.575559599997177,
+      "fps": 24.288634730042723,
+      "groups": {
+        "small": {
+          "hit": 316,
+          "labeled": 514,
+          "recall": 0.6147859922178989
+        },
+        "partial": {
+          "hit": 9,
+          "labeled": 45,
+          "recall": 0.2
+        },
+        "heavy": {
+          "hit": 0,
+          "labeled": 0,
+          "recall": null
+        },
+        "any_occlusion": {
+          "hit": 9,
+          "labeled": 45,
+          "recall": 0.2
+        },
+        "small_occluded": {
+          "hit": 9,
+          "labeled": 45,
+          "recall": 0.2
+        }
+      },
+      "detector": "edgefirst-yolov8s-openvino-int8-cpu",
+      "frame_methods": {
+        "detector": 62,
+        "optical_flow_and_patch_check": 122
+      },
+      "torch_threads": 10,
+      "opencv_threads": 1,
+      "torch": "2.10.0+cpu",
+      "ultralytics": "8.4.21",
+      "opencv": "4.13.0"
+    },
+    "recovered": 0,
+    "lost": 0
+  },
+  "uav0000117_02622_v": {
+    "after": {
+      "tp": 6243,
+      "fp": 4369,
+      "fn": 3427,
+      "precision": 0.588296268375424,
+      "recall": 0.6456049638055843,
+      "f1": 0.6156197613647569,
+      "labeled": 9670,
+      "first": 1,
+      "last": 349,
+      "frames": 349,
+      "seconds": 41.452317999991465,
+      "fps": 8.419312039439431,
+      "groups": {
+        "small": {
+          "hit": 41,
+          "labeled": 413,
+          "recall": 0.09927360774818401
+        },
+        "partial": {
+          "hit": 2794,
+          "labeled": 4939,
+          "recall": 0.5657015590200446
+        },
+        "heavy": {
+          "hit": 76,
+          "labeled": 228,
+          "recall": 0.3333333333333333
+        },
+        "any_occlusion": {
+          "hit": 2870,
+          "labeled": 5167,
+          "recall": 0.5554480356106057
+        },
+        "small_occluded": {
+          "hit": 41,
+          "labeled": 217,
+          "recall": 0.1889400921658986
+        }
+      },
+      "detector": "edgefirst-yolov8s-openvino-int8-cpu",
+      "frame_methods": {
+        "detector": 117,
+        "optical_flow_and_patch_check": 232
+      },
+      "torch_threads": 10,
+      "opencv_threads": 1,
+      "torch": "2.10.0+cpu",
+      "ultralytics": "8.4.21",
+      "opencv": "4.13.0"
+    },
+    "before": {
+      "tp": 6243,
+      "fp": 4369,
+      "fn": 3427,
+      "precision": 0.588296268375424,
+      "recall": 0.6456049638055843,
+      "f1": 0.6156197613647569,
+      "labeled": 9670,
+      "first": 1,
+      "last": 349,
+      "frames": 349,
+      "seconds": 38.67119219999404,
+      "fps": 9.024805808807049,
+      "groups": {
+        "small": {
+          "hit": 41,
+          "labeled": 413,
+          "recall": 0.09927360774818401
+        },
+        "partial": {
+          "hit": 2794,
+          "labeled": 4939,
+          "recall": 0.5657015590200446
+        },
+        "heavy": {
+          "hit": 76,
+          "labeled": 228,
+          "recall": 0.3333333333333333
+        },
+        "any_occlusion": {
+          "hit": 2870,
+          "labeled": 5167,
+          "recall": 0.5554480356106057
+        },
+        "small_occluded": {
+          "hit": 41,
+          "labeled": 217,
+          "recall": 0.1889400921658986
+        }
+      },
+      "detector": "edgefirst-yolov8s-openvino-int8-cpu",
+      "frame_methods": {
+        "detector": 117,
+        "optical_flow_and_patch_check": 232
+      },
+      "torch_threads": 10,
+      "opencv_threads": 1,
+      "torch": "2.10.0+cpu",
+      "ultralytics": "8.4.21",
+      "opencv": "4.13.0"
+    },
+    "recovered": 0,
+    "lost": 0
+  },
+  "uav0000182_00000_v": {
+    "after": {
+      "tp": 485,
+      "fp": 3705,
+      "fn": 200,
+      "precision": 0.11575178997613365,
+      "recall": 0.708029197080292,
+      "f1": 0.19897435897435897,
+      "labeled": 685,
+      "first": 1,
+      "last": 300,
+      "frames": 300,
+      "seconds": 20.283680600014122,
+      "fps": 14.790215144671087,
+      "groups": {
+        "small": {
+          "hit": 221,
+          "labeled": 329,
+          "recall": 0.6717325227963525
+        },
+        "partial": {
+          "hit": 145,
+          "labeled": 249,
+          "recall": 0.5823293172690763
+        },
+        "heavy": {
+          "hit": 0,
+          "labeled": 0,
+          "recall": null
+        },
+        "any_occlusion": {
+          "hit": 145,
+          "labeled": 249,
+          "recall": 0.5823293172690763
+        },
+        "small_occluded": {
+          "hit": 3,
+          "labeled": 35,
+          "recall": 0.08571428571428572
+        }
+      },
+      "detector": "edgefirst-yolov8s-openvino-int8-cpu",
+      "frame_methods": {
+        "detector": 100,
+        "optical_flow_and_patch_check": 200
+      },
+      "torch_threads": 10,
+      "opencv_threads": 1,
+      "torch": "2.10.0+cpu",
+      "ultralytics": "8.4.21",
+      "opencv": "4.13.0"
+    },
+    "before": {
+      "tp": 485,
+      "fp": 3705,
+      "fn": 200,
+      "precision": 0.11575178997613365,
+      "recall": 0.708029197080292,
+      "f1": 0.19897435897435897,
+      "labeled": 685,
+      "first": 1,
+      "last": 300,
+      "frames": 300,
+      "seconds": 18.917280599998776,
+      "fps": 15.858516154801839,
+      "groups": {
+        "small": {
+          "hit": 221,
+          "labeled": 329,
+          "recall": 0.6717325227963525
+        },
+        "partial": {
+          "hit": 145,
+          "labeled": 249,
+          "recall": 0.5823293172690763
+        },
+        "heavy": {
+          "hit": 0,
+          "labeled": 0,
+          "recall": null
+        },
+        "any_occlusion": {
+          "hit": 145,
+          "labeled": 249,
+          "recall": 0.5823293172690763
+        },
+        "small_occluded": {
+          "hit": 3,
+          "labeled": 35,
+          "recall": 0.08571428571428572
+        }
+      },
+      "detector": "edgefirst-yolov8s-openvino-int8-cpu",
+      "frame_methods": {
+        "detector": 100,
+        "optical_flow_and_patch_check": 200
+      },
+      "torch_threads": 10,
+      "opencv_threads": 1,
+      "torch": "2.10.0+cpu",
+      "ultralytics": "8.4.21",
+      "opencv": "4.13.0"
+    },
+    "recovered": 0,
+    "lost": 0
+  },
+  "uav0000268_05773_v": {
+    "after": {
+      "tp": 462,
+      "fp": 415,
+      "fn": 746,
+      "precision": 0.5267958950969214,
+      "recall": 0.3824503311258278,
+      "f1": 0.44316546762589926,
+      "labeled": 1208,
+      "first": 1,
+      "last": 600,
+      "frames": 600,
+      "seconds": 53.01890670001012,
+      "fps": 11.316717702137858,
+      "groups": {
+        "small": {
+          "hit": 48,
+          "labeled": 84,
+          "recall": 0.5714285714285714
+        },
+        "partial": {
+          "hit": 253,
+          "labeled": 613,
+          "recall": 0.41272430668841764
+        },
+        "heavy": {
+          "hit": 0,
+          "labeled": 145,
+          "recall": 0.0
+        },
+        "any_occlusion": {
+          "hit": 253,
+          "labeled": 758,
+          "recall": 0.3337730870712401
+        },
+        "small_occluded": {
+          "hit": 48,
+          "labeled": 84,
+          "recall": 0.5714285714285714
+        }
+      },
+      "detector": "edgefirst-yolov8s-openvino-int8-cpu",
+      "frame_methods": {
+        "detector": 200,
+        "optical_flow_and_patch_check": 400
+      },
+      "torch_threads": 10,
+      "opencv_threads": 1,
+      "torch": "2.10.0+cpu",
+      "ultralytics": "8.4.21",
+      "opencv": "4.13.0"
+    },
+    "before": {
+      "tp": 459,
+      "fp": 415,
+      "fn": 749,
+      "precision": 0.5251716247139588,
+      "recall": 0.37996688741721857,
+      "f1": 0.4409221902017291,
+      "labeled": 1208,
+      "first": 1,
+      "last": 600,
+      "frames": 600,
+      "seconds": 54.018934800013085,
+      "fps": 11.107216427374919,
+      "groups": {
+        "small": {
+          "hit": 48,
+          "labeled": 84,
+          "recall": 0.5714285714285714
+        },
+        "partial": {
+          "hit": 253,
+          "labeled": 613,
+          "recall": 0.41272430668841764
+        },
+        "heavy": {
+          "hit": 0,
+          "labeled": 145,
+          "recall": 0.0
+        },
+        "any_occlusion": {
+          "hit": 253,
+          "labeled": 758,
+          "recall": 0.3337730870712401
+        },
+        "small_occluded": {
+          "hit": 48,
+          "labeled": 84,
+          "recall": 0.5714285714285714
+        }
+      },
+      "detector": "edgefirst-yolov8s-openvino-int8-cpu",
+      "frame_methods": {
+        "detector": 200,
+        "optical_flow_and_patch_check": 400
+      },
+      "torch_threads": 10,
+      "opencv_threads": 1,
+      "torch": "2.10.0+cpu",
+      "ultralytics": "8.4.21",
+      "opencv": "4.13.0"
+    },
+    "recovered": 3,
+    "lost": 0
+  },
+  "uav0000297_00000_v": {
+    "after": {
+      "tp": 2776,
+      "fp": 4202,
+      "fn": 775,
+      "precision": 0.39782172542275723,
+      "recall": 0.7817516192621796,
+      "f1": 0.5273055370880425,
+      "labeled": 3551,
+      "first": 1,
+      "last": 146,
+      "frames": 146,
+      "seconds": 17.278869599993413,
+      "fps": 8.44962682049847,
+      "groups": {
+        "small": {
+          "hit": 43,
+          "labeled": 54,
+          "recall": 0.7962962962962963
+        },
+        "partial": {
+          "hit": 1123,
+          "labeled": 1442,
+          "recall": 0.7787794729542302
+        },
+        "heavy": {
+          "hit": 652,
+          "labeled": 973,
+          "recall": 0.6700924974306269
+        },
+        "any_occlusion": {
+          "hit": 1775,
+          "labeled": 2415,
+          "recall": 0.7349896480331263
+        },
+        "small_occluded": {
+          "hit": 8,
+          "labeled": 10,
+          "recall": 0.8
+        }
+      },
+      "detector": "edgefirst-yolov8s-openvino-int8-cpu",
+      "frame_methods": {
+        "detector": 49,
+        "optical_flow_and_patch_check": 97
+      },
+      "torch_threads": 10,
+      "opencv_threads": 1,
+      "torch": "2.10.0+cpu",
+      "ultralytics": "8.4.21",
+      "opencv": "4.13.0"
+    },
+    "before": {
+      "tp": 2776,
+      "fp": 4202,
+      "fn": 775,
+      "precision": 0.39782172542275723,
+      "recall": 0.7817516192621796,
+      "f1": 0.5273055370880425,
+      "labeled": 3551,
+      "first": 1,
+      "last": 146,
+      "frames": 146,
+      "seconds": 19.141270599990094,
+      "fps": 7.627497831835446,
+      "groups": {
+        "small": {
+          "hit": 43,
+          "labeled": 54,
+          "recall": 0.7962962962962963
+        },
+        "partial": {
+          "hit": 1123,
+          "labeled": 1442,
+          "recall": 0.7787794729542302
+        },
+        "heavy": {
+          "hit": 652,
+          "labeled": 973,
+          "recall": 0.6700924974306269
+        },
+        "any_occlusion": {
+          "hit": 1775,
+          "labeled": 2415,
+          "recall": 0.7349896480331263
+        },
+        "small_occluded": {
+          "hit": 8,
+          "labeled": 10,
+          "recall": 0.8
+        }
+      },
+      "detector": "edgefirst-yolov8s-openvino-int8-cpu",
+      "frame_methods": {
+        "detector": 49,
+        "optical_flow_and_patch_check": 97
+      },
+      "torch_threads": 10,
+      "opencv_threads": 1,
+      "torch": "2.10.0+cpu",
+      "ultralytics": "8.4.21",
+      "opencv": "4.13.0"
+    },
+    "recovered": 0,
+    "lost": 0
+  },
+  "uav0000355_00001_v": {
+    "after": {
+      "tp": 212,
+      "fp": 248,
+      "fn": 454,
+      "precision": 0.4608695652173913,
+      "recall": 0.3183183183183183,
+      "f1": 0.3765541740674956,
+      "labeled": 666,
+      "first": 1,
+      "last": 160,
+      "frames": 160,
+      "seconds": 8.144132099985654,
+      "fps": 19.646046753131845,
+      "groups": {
+        "small": {
+          "hit": 61,
+          "labeled": 375,
+          "recall": 0.16266666666666665
+        },
+        "partial": {
+          "hit": 22,
+          "labeled": 224,
+          "recall": 0.09821428571428571
+        },
+        "heavy": {
+          "hit": 59,
+          "labeled": 131,
+          "recall": 0.45038167938931295
+        },
+        "any_occlusion": {
+          "hit": 81,
+          "labeled": 355,
+          "recall": 0.22816901408450704
+        },
+        "small_occluded": {
+          "hit": 50,
+          "labeled": 286,
+          "recall": 0.17482517482517482
+        }
+      },
+      "detector": "edgefirst-yolov8s-openvino-int8-cpu",
+      "frame_methods": {
+        "detector": 54,
+        "optical_flow_and_patch_check": 106
+      },
+      "torch_threads": 10,
+      "opencv_threads": 1,
+      "torch": "2.10.0+cpu",
+      "ultralytics": "8.4.21",
+      "opencv": "4.13.0"
+    },
+    "before": {
+      "tp": 212,
+      "fp": 248,
+      "fn": 454,
+      "precision": 0.4608695652173913,
+      "recall": 0.3183183183183183,
+      "f1": 0.3765541740674956,
+      "labeled": 666,
+      "first": 1,
+      "last": 160,
+      "frames": 160,
+      "seconds": 6.695855300013136,
+      "fps": 23.895378981634522,
+      "groups": {
+        "small": {
+          "hit": 61,
+          "labeled": 375,
+          "recall": 0.16266666666666665
+        },
+        "partial": {
+          "hit": 22,
+          "labeled": 224,
+          "recall": 0.09821428571428571
+        },
+        "heavy": {
+          "hit": 59,
+          "labeled": 131,
+          "recall": 0.45038167938931295
+        },
+        "any_occlusion": {
+          "hit": 81,
+          "labeled": 355,
+          "recall": 0.22816901408450704
+        },
+        "small_occluded": {
+          "hit": 50,
+          "labeled": 286,
+          "recall": 0.17482517482517482
+        }
+      },
+      "detector": "edgefirst-yolov8s-openvino-int8-cpu",
+      "frame_methods": {
+        "detector": 54,
+        "optical_flow_and_patch_check": 106
+      },
+      "torch_threads": 10,
+      "opencv_threads": 1,
+      "torch": "2.10.0+cpu",
+      "ultralytics": "8.4.21",
+      "opencv": "4.13.0"
+    },
+    "recovered": 0,
+    "lost": 0
+  },
+  "uav0000120_04775_v": {
+    "after": {
+      "tp": 1608,
+      "fp": 1510,
+      "fn": 709,
+      "precision": 0.5157152020525978,
+      "recall": 0.6940008631851532,
+      "f1": 0.5917203311867525,
+      "labeled": 2317,
+      "first": 1,
+      "last": 120,
+      "frames": 120,
+      "seconds": 7.122164699998393,
+      "fps": 16.84881002541644,
+      "groups": {
+        "small": {
+          "hit": 75,
+          "labeled": 209,
+          "recall": 0.3588516746411483
+        },
+        "partial": {
+          "hit": 379,
+          "labeled": 577,
+          "recall": 0.6568457538994801
+        },
+        "heavy": {
+          "hit": 262,
+          "labeled": 450,
+          "recall": 0.5822222222222222
+        },
+        "any_occlusion": {
+          "hit": 641,
+          "labeled": 1027,
+          "recall": 0.6241480038948394
+        },
+        "small_occluded": {
+          "hit": 74,
+          "labeled": 172,
+          "recall": 0.43023255813953487
+        }
+      },
+      "detector": "edgefirst-yolov8s-openvino-int8-cpu",
+      "frame_methods": {
+        "detector": 40,
+        "optical_flow_and_patch_check": 80
+      },
+      "torch_threads": 10,
+      "opencv_threads": 1,
+      "torch": "2.10.0+cpu",
+      "ultralytics": "8.4.21",
+      "opencv": "4.13.0"
+    },
+    "before": {
+      "tp": 1608,
+      "fp": 1510,
+      "fn": 709,
+      "precision": 0.5157152020525978,
+      "recall": 0.6940008631851532,
+      "f1": 0.5917203311867525,
+      "labeled": 2317,
+      "first": 1,
+      "last": 120,
+      "frames": 120,
+      "seconds": 8.62823370001206,
+      "fps": 13.90782913075619,
+      "groups": {
+        "small": {
+          "hit": 75,
+          "labeled": 209,
+          "recall": 0.3588516746411483
+        },
+        "partial": {
+          "hit": 379,
+          "labeled": 577,
+          "recall": 0.6568457538994801
+        },
+        "heavy": {
+          "hit": 262,
+          "labeled": 450,
+          "recall": 0.5822222222222222
+        },
+        "any_occlusion": {
+          "hit": 641,
+          "labeled": 1027,
+          "recall": 0.6241480038948394
+        },
+        "small_occluded": {
+          "hit": 74,
+          "labeled": 172,
+          "recall": 0.43023255813953487
+        }
+      },
+      "detector": "edgefirst-yolov8s-openvino-int8-cpu",
+      "frame_methods": {
+        "detector": 40,
+        "optical_flow_and_patch_check": 80
+      },
+      "torch_threads": 10,
+      "opencv_threads": 1,
+      "torch": "2.10.0+cpu",
+      "ultralytics": "8.4.21",
+      "opencv": "4.13.0"
+    },
+    "recovered": 0,
+    "lost": 0
+  },
+  "uav0000188_00000_v": {
+    "after": {
+      "tp": 291,
+      "fp": 206,
+      "fn": 1949,
+      "precision": 0.5855130784708249,
+      "recall": 0.1299107142857143,
+      "f1": 0.21264157837047862,
+      "labeled": 2240,
+      "first": 1,
+      "last": 120,
+      "frames": 120,
+      "seconds": 5.487581099996532,
+      "fps": 21.86755836739722,
+      "groups": {
+        "small": {
+          "hit": 271,
+          "labeled": 2218,
+          "recall": 0.12218214607754734
+        },
+        "partial": {
+          "hit": 226,
+          "labeled": 1955,
+          "recall": 0.11560102301790282
+        },
+        "heavy": {
+          "hit": 0,
+          "labeled": 0,
+          "recall": null
+        },
+        "any_occlusion": {
+          "hit": 226,
+          "labeled": 1955,
+          "recall": 0.11560102301790282
+        },
+        "small_occluded": {
+          "hit": 226,
+          "labeled": 1955,
+          "recall": 0.11560102301790282
+        }
+      },
+      "detector": "edgefirst-yolov8s-openvino-int8-cpu",
+      "frame_methods": {
+        "detector": 40,
+        "optical_flow_and_patch_check": 80
+      },
+      "torch_threads": 10,
+      "opencv_threads": 1,
+      "torch": "2.10.0+cpu",
+      "ultralytics": "8.4.21",
+      "opencv": "4.13.0"
+    },
+    "before": {
+      "tp": 291,
+      "fp": 206,
+      "fn": 1949,
+      "precision": 0.5855130784708249,
+      "recall": 0.1299107142857143,
+      "f1": 0.21264157837047862,
+      "labeled": 2240,
+      "first": 1,
+      "last": 120,
+      "frames": 120,
+      "seconds": 4.767617899999095,
+      "fps": 25.16980230316334,
+      "groups": {
+        "small": {
+          "hit": 271,
+          "labeled": 2218,
+          "recall": 0.12218214607754734
+        },
+        "partial": {
+          "hit": 226,
+          "labeled": 1955,
+          "recall": 0.11560102301790282
+        },
+        "heavy": {
+          "hit": 0,
+          "labeled": 0,
+          "recall": null
+        },
+        "any_occlusion": {
+          "hit": 226,
+          "labeled": 1955,
+          "recall": 0.11560102301790282
+        },
+        "small_occluded": {
+          "hit": 226,
+          "labeled": 1955,
+          "recall": 0.11560102301790282
+        }
+      },
+      "detector": "edgefirst-yolov8s-openvino-int8-cpu",
+      "frame_methods": {
+        "detector": 40,
+        "optical_flow_and_patch_check": 80
+      },
+      "torch_threads": 10,
+      "opencv_threads": 1,
+      "torch": "2.10.0+cpu",
+      "ultralytics": "8.4.21",
+      "opencv": "4.13.0"
+    },
+    "recovered": 0,
+    "lost": 0
+  }
+}

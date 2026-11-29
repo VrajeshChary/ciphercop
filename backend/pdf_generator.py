@@ -275,13 +275,13 @@ def generate_mission_aar_pdf(mission_data, output_path):
         story.append(Paragraph("No HITL decisions, CAP dispatches, or handover events recorded.", body_style))
 
     story.append(Spacer(1, 12))
-    story.append(Paragraph("Sealed BSA-2023 Evidence Merkle Roots", styles["Heading3"]))
+    story.append(Paragraph("Sealed evidence frame digests", styles["Heading3"]))
     sealed = mission_data.get("sealed_evidence", [])
     if sealed:
         seal_rows = [[
             Paragraph("Evidence ID", hdr_style),
             Paragraph("Frames", hdr_style),
-            Paragraph("Merkle Root SHA-256", hdr_style),
+            Paragraph("SHA-256 of concatenated frame digests", hdr_style),
         ]]
         for s in sealed:
             seal_rows.append([

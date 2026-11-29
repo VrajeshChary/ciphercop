@@ -1,52 +1,37 @@
-"""
-End-to-End UI & Live Command Console Verification for GarudaSense.
-
-Starts uvicorn on 127.0.0.1:8000 (using an isolated temp DB/evidence dir if
-GARUDASENSE_DB_PATH is not set) and runs:
-  - If Playwright is installed: full headless Chromium E2E across 1280x720 & 1920x1080
-    with console/pageerror assertions, scrollWidth <= clientWidth check,
-    MapLibre canvas >= 350px check, hotkey workflow (F/G/L/V/M/R), sealing,
-    PDF/clip checks, and 3 screenshots in deliverables/screenshots/.
-  - Otherwise: automated HTTP/WebSocket + bundled asset verification via httpx & websockets,
-    exercising the complete jury workflow end-to-end.
-"""
+"""Verify the isolated local demo over HTTP, WebSocket, and (when installed) Chromium."""
 
 import asyncio
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
 import time
 from pathlib import Path
-from typing import Optional
+from urllib.parse import urlsplit
 
 import httpx
 import websockets
 
 ROOT = Path(__file__).resolve().parent.parent
-BASE_URL = "http://127.0.0.1:8000"
-WS_URL = "ws://127.0.0.1:8000/ws/v1/missions/M-HYD-2026-01/live"
-SCREENSHOT_DIR = ROOT / "deliverables" / "screenshots"
+SCREENSHOT_DIR = Path(os.environ.get("GARUDASENSE_UI_SCREENSHOTS", ROOT / "deliverables" / "screenshots"))
 
 
-def _wait_for_server(timeout_sec: float = 15.0) -> None:
+def _server_url(proc, log, timeout_sec=90):
     deadline = time.monotonic() + timeout_sec
-    while time.monotonic() < deadline:
-        try:
-            r = httpx.get(f"{BASE_URL}/healthz", timeout=1.5)
-            if r.status_code == 200:
-                return
-        except Exception:
-            pass
-        time.sleep(0.25)
-    raise RuntimeError("Uvicorn server failed to become ready on 127.0.0.1:8000")
+    while time.monotonic() < deadline and proc.poll() is None:
+        output = log.read_text(encoding="utf-8", errors="replace")
+        match = re.search(r"Uvicorn running on (http://127[.]0[.]0[.]1:[0-9]+)", output)
+        if match:
+            return match.group(1)
+        time.sleep(0.1)
+    raise RuntimeError(f"Test server failed to start: {log.read_text(errors='replace')[-3000:]}")
 
 
-async def _run_httpx_ws_e2e() -> None:
-    async with httpx.AsyncClient(base_url=BASE_URL, timeout=15.0) as client:
+async def _run_httpx_ws_e2e(base_url: str) -> None:
+    ws_url = base_url.replace("http://", "ws://") + "/ws/v1/missions/M-HYD-2026-01/live"
+    async with httpx.AsyncClient(base_url=base_url, timeout=15.0) as client:
         # Ensure clean baseline state before E2E flow
         await client.post("/api/v1/demo/reset")
 
@@ -64,7 +49,7 @@ async def _run_httpx_ws_e2e() -> None:
             assert ar.status_code == 200 and len(ar.content) > 0, f"Broken local asset {asset}: {ar.status_code}"
 
         # 2. Live WebSocket stream & frame updates
-        async with websockets.connect(WS_URL) as ws:
+        async with websockets.connect(ws_url) as ws:
             pkt1 = json.loads(await asyncio.wait_for(ws.recv(), timeout=8.0))
             assert pkt1["mission_id"] == "M-HYD-2026-01"
             assert pkt1["frame_base64"].startswith("data:image/jpeg;base64,")
@@ -82,7 +67,7 @@ async def _run_httpx_ws_e2e() -> None:
         r_lbw = await client.post("/api/v1/demo/toggle_congestion")
         assert r_lbw.status_code == 200 and r_lbw.json()["low_bw_mode"] is True
 
-        async with websockets.connect(WS_URL) as ws:
+        async with websockets.connect(ws_url) as ws:
             low_pkt = json.loads(await asyncio.wait_for(ws.recv(), timeout=8.0))
             assert low_pkt["low_bw_mode"] is True
             assert low_pkt.get("frame_base64") is None
@@ -118,96 +103,149 @@ async def _run_httpx_ws_e2e() -> None:
     print("HTTPX/WebSocket E2E Verification: ALL CHECKS PASSED!")
 
 
-def _run_playwright_e2e() -> None:
-    from playwright.sync_api import sync_playwright
+def _run_playwright_e2e(base_url: str) -> None:
+    from playwright.sync_api import expect, sync_playwright
 
     SCREENSHOT_DIR.mkdir(parents=True, exist_ok=True)
-    console_errors = []
-    page_errors = []
-    failed_requests = []
+    errors = []
+    benchmark = json.loads((ROOT / "deliverables/verification/visdrone-replay-recovery/metrics.json").read_text())
 
     with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True)
+        browser = p.chromium.launch(
+            executable_path=os.environ.get("GARUDASENSE_CHROMIUM_PATH"),
+            args=["--enable-unsafe-swiftshader"],
+        )
         for width, height, tag in [(1920, 1080, "1080p"), (1280, 720, "720p")]:
             context = browser.new_context(viewport={"width": width, "height": height})
             page = context.new_page()
-            page.on("console", lambda msg: console_errors.append(msg.text) if msg.type == "error" else None)
-            page.on("pageerror", lambda err: page_errors.append(str(err)))
-            page.on("requestfailed", lambda req: failed_requests.append(f"{req.url}: {req.failure}"))
+            page.set_default_timeout(20000)
+            page.on("console", lambda msg: errors.append(msg.text) if msg.type == "error" else None)
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            page.on("requestfailed", lambda req: errors.append(f"{req.url}: {req.failure}"))
+            context.on("request", lambda req: errors.append(f"External request: {req.url}")
+                       if urlsplit(req.url).scheme in ("https", "http") and urlsplit(req.url).netloc != urlsplit(base_url).netloc else None)
 
-            page.goto(BASE_URL, wait_until="networkidle")
-            page.wait_for_timeout(1500)
-
-            overflow = page.evaluate("document.documentElement.scrollWidth > document.documentElement.clientWidth")
-            assert not overflow, f"Horizontal overflow detected at {width}x{height}"
-
-            canvas_h = page.evaluate("""() => {
-                const c = document.querySelector('canvas');
-                return c ? c.getBoundingClientRect().height : 0;
-            }""")
-            assert canvas_h >= 350, f"Map/GIS canvas height {canvas_h} < 350px at {width}x{height}"
+            # Forward real backend frames; drop delivery temporarily to exercise stream recovery.
+            drop_delivery = False
+            def proxy(socket):
+                server = socket.connect_to_server()
+                server.on_message(lambda data: None if drop_delivery else socket.send(data))
+            page.route_web_socket("**/ws/**", proxy)
+            page.goto(base_url)
+            feed = page.locator('[role="status"]').filter(has_text=re.compile('^LIVE$'))
+            expect(feed).to_be_attached(timeout=45000)
+            expect(page.get_by_alt_text("Processed video frame")).to_be_visible()
+            assert not page.evaluate("document.documentElement.scrollWidth > document.documentElement.clientWidth"), f"Horizontal overflow at {width}x{height}"
+            canvas = page.locator("canvas.maplibregl-canvas")
+            expect(canvas).to_be_visible()
+            assert canvas.bounding_box()["height"] >= 350
+            expect(page.get_by_text("Offline Vector Renderer Fallback")).to_have_count(0)
+            print(f"{tag}: live video and offline map rendered without horizontal overflow")
 
             if tag == "1080p":
-                page.screenshot(path=str(SCREENSHOT_DIR / "01_command_console_1080p.png"))
-                for key in ("f", "g", "l", "v", "m"):
-                    page.keyboard.press(key)
-                    page.wait_for_timeout(350)
-                page.screenshot(path=str(SCREENSHOT_DIR / "02_low_bw_and_metrics.png"))
+                page.screenshot(path=SCREENSHOT_DIR / "01_command_console_1080p.png")
+                drop_delivery = True
+                expect(page.locator('[role="status"]').filter(has_text="DELAYED")).to_be_attached()
+                expect(page.get_by_alt_text("Last received video frame")).to_be_visible()
+                expect(page.get_by_text("Signal Interrupted", exact=False)).to_be_visible()
+                drop_delivery = False
+                expect(feed).to_be_attached()
+                print("Heartbeat: real frame -> delayed -> stale with retained frame -> reconnected")
+
+                dialog_upload = page.get_by_role("dialog", name="Upload Custom Aerial Video")
+                page.get_by_role("button", name="Upload", exact=True).click()
+                file_input = dialog_upload.locator('input[type=file]')
+                submit = dialog_upload.get_by_role("button", name="Upload & Activate Feed")
+                file_input.set_input_files({"name": "empty.mp4", "mimeType": "video/mp4", "buffer": b""})
+                expect(submit).to_be_disabled()
+                clip = ROOT / "backend/media/surveillance_sample_2.mp4"
+                file_input.set_input_files({"name": "audit-replay.mp4", "mimeType": "video/mp4", "buffer": clip.read_bytes()})
+                with page.expect_response(lambda r: "/api/v1/media/upload" in r.url) as upload:
+                    submit.click()
+                assert upload.value.ok, upload.value.text()
+                expect(dialog_upload).to_have_count(0)
+                expect(page.locator("header select").first).to_have_value("audit-replay.mp4")
+                expect(page.get_by_alt_text("Processed video frame")).to_be_visible()
+
+                for key, path in [("f", "flow_overlay"), ("g", "geofence"), ("v", "vision_mode"), ("l", "toggle_congestion")]:
+                    with page.expect_response(lambda r: r.url.endswith("/" + path)) as response:
+                        page.keyboard.press(key)
+                    assert response.value.ok, response.value.text()
+                expect(page.get_by_text("Video paused in low-bandwidth mode")).to_be_visible()
                 page.keyboard.press("m")
+                dialog = page.get_by_role("dialog", name=re.compile("Metrics"))
+                expect(dialog).to_be_visible()
+                rows = dialog.locator("tbody tr")
+                expect(rows).to_have_count(len(benchmark))
+                for row in rows.all():
+                    cells = row.locator("td")
+                    data = benchmark[cells.first.get_attribute("title")]["after"]
+                    assert cells.all_inner_texts()[1:] == [f"{data['precision']:.2%}", f"{data['recall']:.2%}", f"{data['fps']:.2f}"]
+                page.screenshot(path=SCREENSHOT_DIR / "02_low_bw_and_metrics.png")
+                page.keyboard.press("Escape")
                 page.keyboard.press("l")
-                page.wait_for_timeout(350)
-                page.get_by_text("BSA-2023 Vault").click()
-                page.wait_for_timeout(300)
-                page.get_by_text("Seal 30s RAM Buffer").first.click()
-                page.wait_for_timeout(1200)
-                page.screenshot(path=str(SCREENSHOT_DIR / "03_bsa63_forensics_drawer.png"))
-                page.keyboard.press("r")
-                page.wait_for_timeout(500)
+                expect(feed).to_be_attached()
+                for tab, title in [("Incident Alerts", "Incident Review & Suspect Verification"), ("Lookout Watchlist", "Active Lookout & Suspect Watchlist"), ("BSA-63 Evidence Vault", "Evidence vault")]:
+                    page.get_by_role("navigation").get_by_role("button", name=re.compile(tab)).click()
+                    expect(page.get_by_role("heading", name=title)).to_be_visible()
+
+                with page.expect_response(lambda r: "/api/v1/evidence/seal/" in r.url) as seal:
+                    page.get_by_role("button", name="Seal", exact=True).click()
+                assert seal.value.ok, seal.value.text()
+                bundle_link = page.get_by_role("link", name="Download sealed bundle")
+                pdf_link = page.get_by_role("link", name="Download integrity report")
+                bundle = page.request.get(bundle_link.get_attribute("href") if bundle_link.get_attribute("href").startswith("http") else base_url + bundle_link.get_attribute("href"))
+                pdf = page.request.get(base_url + pdf_link.get_attribute("href"))
+                assert bundle.ok and bundle.body() and pdf.ok and pdf.body().startswith(b"%PDF")
+                for candidate, outcome in [(bundle.body(), "Digest matches sealed bundle"), (bundle.body() + b"!", "Digest differs from sealed bundle")]:
+                    page.locator('main input[type=file]').set_input_files({"name": "candidate.bin", "mimeType": "application/octet-stream", "buffer": candidate})
+                    page.get_by_role("button", name="Upload & Verify").click()
+                    expect(page.get_by_text(outcome, exact=True)).to_be_visible()
+                page.screenshot(path=SCREENSHOT_DIR / "03_evidence_verification.png")
+                with page.expect_response(lambda r: "/api/v1/demo/reset" in r.url) as reset:
+                    page.keyboard.press("r")
+                assert reset.value.ok, reset.value.text()
+                expect(page.locator("header select").first).to_have_value("surveillance_sample_1.mp4")
+                expect(page.locator("header select").nth(1)).to_have_value("rgb")
+                expect(page.get_by_role("button", name="Flow (F)")).to_have_attribute("aria-pressed", "true")
+                expect(page.get_by_role("link", name="Download sealed bundle")).to_be_visible()
+                print("Verified real video upload, hotkeys, low-bandwidth mode, all views, eleven benchmark rows, sealing, PDF, intact and altered uploads, and reset")
             context.close()
         browser.close()
-
-    assert not console_errors, f"Console errors: {console_errors}"
-    assert not page_errors, f"Page errors: {page_errors}"
-    assert not failed_requests, f"Failed requests: {failed_requests}"
+    assert not errors, errors
     print("Playwright Headless E2E Verification: ALL CHECKS PASSED!")
 
 
 def main() -> int:
-    tmp_dir: Optional[str] = None
-    env = os.environ.copy()
-    if "GARUDASENSE_DB_PATH" not in env:
-        tmp_dir = tempfile.mkdtemp(prefix="gs_ui_e2e_")
-        env["GARUDASENSE_DB_PATH"] = os.path.join(tmp_dir, "garudasense_e2e.db")
-        env["GARUDASENSE_EVIDENCE_DIR"] = os.path.join(tmp_dir, "evidence_storage")
-
-    proc = subprocess.Popen(
-        [sys.executable, "-m", "uvicorn", "backend.app:app", "--host", "127.0.0.1", "--port", "8000"],
-        cwd=str(ROOT),
-        env=env,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-    try:
-        _wait_for_server()
-        try:
-            import playwright  # noqa: F401
-            has_pw = True
-        except ImportError:
-            has_pw = False
-
-        if has_pw:
-            _run_playwright_e2e()
-        else:
-            asyncio.run(_run_httpx_ws_e2e())
-        return 0
-    finally:
-        proc.terminate()
-        try:
-            proc.wait(timeout=5.0)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-        if tmp_dir and os.path.isdir(tmp_dir):
-            shutil.rmtree(tmp_dir, ignore_errors=True)
+    # Reset deletes uploads. Always create our own data directories and use the port
+    # announced by this child, never an operator's running presentation instance.
+    with tempfile.TemporaryDirectory(prefix="gs_ui_e2e_") as tmp:
+        root = Path(tmp)
+        env = os.environ.copy()
+        for key, name in (("DB_PATH", "demo.sqlite"), ("EVIDENCE_DIR", "evidence"), ("UPLOADS_DIR", "uploads"), ("LOGS_DIR", "logs")):
+            env["GARUDASENSE_" + key] = str(root / name)
+        env["GARUDASENSE_REQUIRE_AUTH"] = "0"
+        log = root / "server.log"
+        with log.open("w", encoding="utf-8") as stream:
+            proc = subprocess.Popen([sys.executable, "-m", "uvicorn", "backend.app:app", "--host", "127.0.0.1", "--port", "0"],
+                                    cwd=ROOT, env=env, stdout=stream, stderr=subprocess.STDOUT)
+            try:
+                base_url = _server_url(proc, log)
+                asyncio.run(_run_httpx_ws_e2e(base_url))
+                try:
+                    import playwright  # noqa: F401
+                except ImportError:
+                    print("Browser checks skipped: Playwright is unavailable")
+                else:
+                    _run_playwright_e2e(base_url)
+            finally:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
+    return 0
 
 
 if __name__ == "__main__":

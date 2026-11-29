@@ -22,6 +22,7 @@ import {
   AlertTriangle,
   LocateFixed,
 } from 'lucide-react';
+import { CopyableCoords } from './CopyButton';
 
 setWorkerUrl(maplibreWorkerUrl);
 
@@ -449,7 +450,11 @@ export const GeospatialMap: React.FC<Props> = ({ currentFrame }) => {
   return (
     <div className="rounded-lg bg-white border border-slate-700/60 shadow-xs overflow-hidden flex flex-col h-full min-h-[420px]">
       {/* Aligned Pane Header (matches LiveAerialFeed h-11 px-4 border-b border-slate-700/60) */}
-      <div className="h-11 px-4 border-b border-slate-700/60 flex items-center justify-between gap-2 text-xs bg-white select-none whitespace-nowrap shrink-0">
+      <div
+        className={`h-11 px-4 border-b border-slate-700/60 flex items-center justify-between gap-2 text-xs bg-white select-none whitespace-nowrap shrink-0 transition-shadow ${
+          currentFrame?.telemetry_status === 'GPS_ANOMALY_HOLD' ? 'urgency-ring-crimson' : ''
+        }`}
+      >
         <div className="flex items-center gap-1.5 min-w-0">
           <Navigation className="w-4 h-4 text-blue-600 shrink-0" />
           <span className="font-semibold text-slate-800 truncate">MapLibre GL Tactical GIS</span>
@@ -462,12 +467,11 @@ export const GeospatialMap: React.FC<Props> = ({ currentFrame }) => {
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          <div
-            title={drone ? `${drone.lat.toFixed(5)}° N, ${drone.lon.toFixed(5)}° E` : 'Awaiting GPS'}
-            className="text-[11px] text-slate-600 font-mono tabular-nums inline-block min-w-[168px] text-right truncate"
-          >
-            {drone?.lat?.toFixed(5) ?? '—'}° N, {drone?.lon?.toFixed(5) ?? '—'}° E
-          </div>
+          <CopyableCoords
+            lat={drone?.lat}
+            lon={drone?.lon}
+            className="text-[11px] text-slate-600 justify-end min-w-[172px]"
+          />
           <button
             onClick={handleCenterUav}
             className="flex items-center gap-1 px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium text-xs border border-slate-200 transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"

@@ -30,6 +30,7 @@ export interface CrowdMetrics {
   vision_mode?: 'rgb' | 'low_light_clahe' | 'thermal_lut';
   density_rate_per_min?: number | null;
   eta_to_crush_sec?: number | null;
+  status?: 'NORMAL' | 'AMBER' | 'RED' | string;
   alert_level: 'UNAVAILABLE' | 'NORMAL' | 'AMBER_CONGESTION' | 'RED_CRUSH_WARNING';
 }
 
@@ -96,6 +97,10 @@ export interface LiveTelemetryFrame {
   } | null;
 
   frame_base64: string | null;
+  tracked_persons?: Array<{
+    track_id?: string;
+    geofence_breach?: boolean;
+  }>;
   target_thumbnails: TargetThumbnail[];
   vault_status?: {
     ring_buffer_count: number;
@@ -112,7 +117,7 @@ export interface HitlAlert {
   title: string;
   modality: string;
   confidence: number;
-  status: 'PENDING_CONFIRMATION' | 'OFFICER_CONFIRMED' | 'OFFICER_DISMISSED';
+  status: 'PENDING_REVIEW' | 'PENDING_CONFIRMATION' | 'OFFICER_CONFIRMED' | 'OFFICER_DISMISSED' | 'DISPATCHED_DIAL112';
   timestamp_utc: string;
   location: string;
   officer_action?: string | null;

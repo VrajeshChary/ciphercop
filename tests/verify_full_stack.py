@@ -1,10 +1,12 @@
 import urllib.request
-import urllib.parse
+import argparse
 import json
-import time
-import io
+import uuid
 
-base_url = 'http://localhost:8000'
+parser = argparse.ArgumentParser(description="Exercise a running presentation gateway.")
+parser.add_argument("--base", default="http://127.0.0.1:8000")
+base_url = parser.parse_args().base.rstrip("/")
+auth_headers = {}
 
 def test(name, fn):
     try:
@@ -31,6 +33,7 @@ def t2():
     d = json.loads(urllib.request.urlopen(req, timeout=5).read().decode())
     assert d['status'] == 'authenticated'
     assert 'access_token' in d
+    auth_headers["Authorization"] = "Bearer " + d["access_token"]
 test("Operator JWT authentication", t2)
 
 # 3. Telemetry latest
@@ -72,16 +75,16 @@ def t5():
 test("Media sources listing (genuine video files)", t5)
 
 # 6. BSA-63 Evidence Sealing
-ev_id = f"EV-VERIFY-{int(time.time())}"
+ev_id = f"EV-VERIFY-{uuid.uuid4().hex}"
 
 def t6():
-    req = urllib.request.Request(f"{base_url}/api/v1/evidence/seal/M-HYD-2026-01/{ev_id}", data=b'', method='POST')
+    req = urllib.request.Request(f"{base_url}/api/v1/evidence/seal/M-HYD-2026-01/{ev_id}", data=b'', method='POST', headers=auth_headers)
     d = json.loads(urllib.request.urlopen(req, timeout=5).read().decode())
     assert d['evidence_id'] == ev_id
     assert len(d['raw_file_sha256']) == 64
     assert len(d['merkle_root_sha256']) == 64
     assert len(d['chained_ledger_sha256']) == 64
-test("BSA 2023 Sec 63(4) Evidence Sealing & SHA-256 Merkle root", t6)
+test("Evidence sealing, bundle SHA-256 and frame digest", t6)
 
 # 7. Court PDF Download
 def t7():
@@ -89,7 +92,7 @@ def t7():
     content = req.read()
     assert content.startswith(b'%PDF')
     assert len(content) > 1000
-test("BSA-63 Section 63(4) Court Certificate PDF download", t7)
+test("Unsigned integrity PDF download", t7)
 
 # 8. Genuine Tamper Verification (Real File Hashing on disk)
 def t8():
@@ -127,9 +130,9 @@ test("Judicial Tamper Detection Engine (Altered byte upload rejection)", t9)
 
 # 10. Frontend Root (Port 8000)
 def t10():
-    req = urllib.request.urlopen('http://localhost:8000/', timeout=5)
+    req = urllib.request.urlopen(base_url + '/', timeout=5)
     content = req.read().decode()
     assert 'GarudaSense' in content
 test("Frontend production build served on Port 8000", t10)
 
-print("\nALL 10 VERIFICATION CHECKS PASSED PERFECTLY!")
+print("\n10/10 verification checks passed.")

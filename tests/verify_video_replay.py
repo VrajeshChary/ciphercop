@@ -46,7 +46,10 @@ def verify(base, extra=None):
         def post(path, **kwargs):
             return client.post(path, **kwargs).raise_for_status().json()
 
-        sources = [s["filename"] for s in client.get("/api/v1/media/sources").json() if s["type"] == "preloaded"]
+        token = post("/api/v1/auth/login", json={"username": "operator", "password": "operator123"})["access_token"]
+        client.headers["Authorization"] = f"Bearer {token}"
+        sources = [s["filename"] for s in client.get("/api/v1/media/sources").raise_for_status().json() if s["type"] == "preloaded"]
+        assert sources, "No bundled replay sources available"
         for source in sources + ([extra] if extra else []):
             if isinstance(source, Path):
                 with source.open("rb") as file:

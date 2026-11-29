@@ -50,15 +50,19 @@ def evaluate_face_quality_gate(
     face_crop: Optional[np.ndarray],
     pitch_deg: Optional[float],
     min_size_px: int = 40,
-    min_laplacian_var: float = 65.0
+    min_laplacian_var: float = 65.0,
+    blur_score: Optional[float] = None,
 ) -> QualityGateResult:
     """Check a detected person crop for usable detail. This does not identify a face."""
     modality = "Person detection"
     if face_crop is None or face_crop.size == 0:
         return QualityGateResult(False, "No pedestrian crop detected", modality, None)
     h, w = face_crop.shape[:2]
-    gray = cv2.cvtColor(face_crop, cv2.COLOR_BGR2GRAY) if face_crop.ndim == 3 else face_crop
-    blur_var = float(cv2.Laplacian(gray, cv2.CV_64F).var())
+    if blur_score is not None:
+        blur_var = float(blur_score)
+    else:
+        gray = cv2.cvtColor(face_crop, cv2.COLOR_BGR2GRAY) if face_crop.ndim == 3 else face_crop
+        blur_var = float(cv2.Laplacian(gray, cv2.CV_64F).var())
     if pitch_deg is None or not np.isfinite(pitch_deg):
         reason = "Camera pitch unavailable"
     elif abs(pitch_deg) > 45.0:
@@ -98,20 +102,31 @@ def _image_motion(prev_gray, curr_gray):
     return angular_std, mean_speed
 
 
-def _prepare_preview(frame, previous_gray, refresh_flow):
+def _prepare_preview(frame, previous_gray, refresh_flow, tracking_frame=None, timing: Optional[Dict[str, float]] = None):
     """Prepare the display and crowd-motion input independently of detection."""
+    t0 = time.perf_counter() if timing is not None else 0.0
     h, w = frame.shape[:2]
     scale = min(854.0 / w, 480.0 / h, 1.0)
-    # Reuse the anti-aliased half-size image for both preview and dense motion.
+    # Reuse an anti-aliased intermediate for the preview and dense motion.
     display_source = frame
     if scale <= .5:
-        display_source = cv2.resize(frame, ((w + 1) // 2, (h + 1) // 2), interpolation=cv2.INTER_AREA)
-    gray = cv2.cvtColor(cv2.resize(display_source, (320, 180), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY)
-    motion = _compute_flow_and_motion(previous_gray, gray) if refresh_flow else None
+        display_source = tracking_frame if tracking_frame is not None else cv2.resize(
+            frame, ((w + 1) // 2, (h + 1) // 2), interpolation=cv2.INTER_AREA
+        )
     if scale == 1.0:
-        return gray, motion, frame
-    size = (max(1, round(w * scale)), max(1, round(h * scale)))
-    return gray, motion, cv2.resize(display_source, size, interpolation=cv2.INTER_LINEAR)
+        disp_base = frame
+    else:
+        size = (max(1, round(w * scale)), max(1, round(h * scale)))
+        disp_base = cv2.resize(display_source, size, interpolation=cv2.INTER_LINEAR)
+    gray_source = disp_base if (disp_base.shape[1] >= 320 and disp_base.shape[0] >= 180) else display_source
+    gray = cv2.cvtColor(cv2.resize(gray_source, (320, 180), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY)
+    t1 = time.perf_counter() if timing is not None else 0.0
+    motion = _compute_flow_and_motion(previous_gray, gray) if refresh_flow else None
+    if timing is not None:
+        t2 = time.perf_counter()
+        timing["preview_resize_ms"] = (t1 - t0) * 1000.0
+        timing["farneback_flow_ms"] = (t2 - t1) * 1000.0 if refresh_flow else 0.0
+    return gray, motion, disp_base
 
 
 def analyze_crowd_turbulence(
@@ -152,14 +167,16 @@ def _privacy_kernel(size: int):
 
 def blur_non_target_bystanders(
     frame: np.ndarray,
-    bboxes_with_flag: List[Tuple[int, int, int, int, bool]]
+    bboxes_with_flag: List[Tuple[int, int, int, int, bool]],
+    *,
+    inplace: bool = False,
 ) -> np.ndarray:
     """
     Privacy-by-Design: Applies Gaussian blur in RAM directly to civilian faces/heads
     prior to dashboard streaming or forensic export.
     bboxes_with_flag: list of (x1, y1, x2, y2, is_watchlist_target)
     """
-    out = frame.copy()
+    out = frame if inplace else frame.copy()
     h, w = out.shape[:2]
     for (x1, y1, x2, y2, is_watchlist_target) in bboxes_with_flag:
         if not is_watchlist_target:
@@ -175,8 +192,8 @@ def blur_non_target_bystanders(
                 if roi.size > 0:
                     kw = max(3, (roi.shape[1] // 2) * 2 + 1)
                     kh = max(3, (roi.shape[0] // 2) * 2 + 1)
-                    out[cy1:cy2, cx1:cx2] = cv2.sepFilter2D(
-                        roi, -1, _privacy_kernel(min(31, kw)), _privacy_kernel(min(31, kh))
+                    cv2.sepFilter2D(
+                        roi, -1, _privacy_kernel(min(31, kw)), _privacy_kernel(min(31, kh)), dst=roi
                     )
     return out
 
@@ -225,15 +242,53 @@ def _color_name_to_hs_hist(color_name: str) -> np.ndarray:
     return hist
 
 
-def _hs_hist(bgr_region: np.ndarray) -> np.ndarray:
-    hsv = cv2.cvtColor(bgr_region, cv2.COLOR_BGR2HSV)
-    hist = cv2.calcHist([hsv], [0, 1], None, [16, 8], [0, 180, 0, 256]).astype(np.float32)
+def _hs_hist_from_hsv(hsv_region: np.ndarray) -> np.ndarray:
+    hist = cv2.calcHist([hsv_region], [0, 1], None, [16, 8], [0, 180, 0, 256]).astype(np.float32)
     total = float(hist.sum())
     if total > 0:
         hist /= total
     else:
         hist.fill(1.0 / hist.size)
     return hist
+
+
+def _hs_hist(bgr_region: np.ndarray) -> np.ndarray:
+    return _hs_hist_from_hsv(cv2.cvtColor(bgr_region, cv2.COLOR_BGR2HSV))
+
+
+def _crop_appearance_arrays(person_crop: np.ndarray):
+    hsv = cv2.cvtColor(person_crop, cv2.COLOR_BGR2HSV)
+    h = hsv.shape[0]
+    mid = max(1, h // 2)
+    u_crop = _hs_hist_from_hsv(hsv[:mid, :])
+    l_crop = _hs_hist_from_hsv(hsv[mid:, :] if h >= 4 else hsv)
+    crop_vec = np.concatenate([u_crop.ravel(), l_crop.ravel()]).astype(np.float32)
+    crop_norm = float(np.linalg.norm(crop_vec))
+    crop_unit = (crop_vec / crop_norm) if crop_norm > 0 else None
+    return u_crop, l_crop, crop_vec.shape, crop_unit
+
+
+def _target_profile_arrays(target_profile: Dict[str, Any]):
+    u_tgt = np.asarray(target_profile.get("upper_hist"), dtype=np.float32)
+    l_tgt = np.asarray(target_profile.get("lower_hist"), dtype=np.float32)
+    if u_tgt.shape != (16, 8) or l_tgt.shape != (16, 8):
+        return None
+    tgt_vec = np.asarray(target_profile.get("feature_vector", []), dtype=np.float32)
+    return u_tgt, l_tgt, tgt_vec
+
+
+def _compare_prepared_appearance(crop_arrays, target_arrays) -> float:
+    u_crop, l_crop, crop_shape, crop_unit = crop_arrays
+    u_tgt, l_tgt, tgt_vec = target_arrays
+    bhatt_u = 1.0 - float(cv2.compareHist(u_crop, u_tgt, cv2.HISTCMP_BHATTACHARYYA))
+    bhatt_l = 1.0 - float(cv2.compareHist(l_crop, l_tgt, cv2.HISTCMP_BHATTACHARYYA))
+    bhatt_sim = max(0.0, min(1.0, 0.5 * (bhatt_u + bhatt_l)))
+    if crop_unit is not None and tgt_vec.shape == crop_shape:
+        cos_sim = float(np.dot(crop_unit, tgt_vec))
+        cos_sim = max(0.0, min(1.0, cos_sim))
+    else:
+        cos_sim = bhatt_sim
+    return round(0.6 * bhatt_sim + 0.4 * cos_sim, 4)
 
 
 def extract_color_descriptor(img: np.ndarray) -> Dict[str, float]:
@@ -289,29 +344,11 @@ def compare_appearance(person_crop: np.ndarray, target_profile: Dict[str, Any]) 
     """Compute real Bhattacharyya + cosine appearance similarity in [0.0, 1.0]."""
     if person_crop is None or person_crop.size == 0 or not target_profile:
         return 0.0
-    h = person_crop.shape[0]
-    mid = max(1, h // 2)
-    u_crop = _hs_hist(person_crop[:mid, :])
-    l_crop = _hs_hist(person_crop[mid:, :] if h >= 4 else person_crop)
-
-    u_tgt = np.asarray(target_profile.get("upper_hist"), dtype=np.float32)
-    l_tgt = np.asarray(target_profile.get("lower_hist"), dtype=np.float32)
-    if u_tgt.shape != (16, 8) or l_tgt.shape != (16, 8):
+    target_arrays = _target_profile_arrays(target_profile)
+    if target_arrays is None:
         return 0.0
-
-    bhatt_u = 1.0 - float(cv2.compareHist(u_crop, u_tgt, cv2.HISTCMP_BHATTACHARYYA))
-    bhatt_l = 1.0 - float(cv2.compareHist(l_crop, l_tgt, cv2.HISTCMP_BHATTACHARYYA))
-    bhatt_sim = max(0.0, min(1.0, 0.5 * (bhatt_u + bhatt_l)))
-
-    crop_vec = np.concatenate([u_crop.ravel(), l_crop.ravel()]).astype(np.float32)
-    crop_norm = float(np.linalg.norm(crop_vec))
-    tgt_vec = np.asarray(target_profile.get("feature_vector", []), dtype=np.float32)
-    if crop_norm > 0 and tgt_vec.shape == crop_vec.shape:
-        cos_sim = float(np.dot(crop_vec / crop_norm, tgt_vec))
-        cos_sim = max(0.0, min(1.0, cos_sim))
-    else:
-        cos_sim = bhatt_sim
-    return round(0.6 * bhatt_sim + 0.4 * cos_sim, 4)
+    crop_arrays = _crop_appearance_arrays(person_crop)
+    return _compare_prepared_appearance(crop_arrays, target_arrays)
 
 
 _CLAHE = cv2.createCLAHE(clipLimit=3.0, tileGridSize=(8, 8))
@@ -478,12 +515,6 @@ def _pill_blend_template(width, height):
     return backing, 1 - alpha, alpha
 
 
-@lru_cache(maxsize=256)
-def _label_cell_mask(stride, width, height):
-    row = (1 << width) - 1
-    return sum(row << (dy * stride) for dy in range(height))
-
-
 class _FrameLabels:
     """Lay out readable pills on the display buffer before painting them."""
 
@@ -491,9 +522,8 @@ class _FrameLabels:
         self.h, self.w = shape[:2]
         scale = min(self.w / 854, self.h / 480)
         self.font_scale = round(max(.32, min(.46, .46 * scale)), 2)
-        # Two-pixel cells keep the search cheap and leave breathing room.
-        self.stride = (self.w + 1) // 2
-        self.occupied = 0
+        # Two-pixel row bitmasks avoid 100K-bit shifts while preserving exact layout spacing.
+        self.row_masks = [0] * ((self.h + 3) // 2)
         self.labels = []
         self.leaders = []
 
@@ -513,27 +543,37 @@ class _FrameLabels:
             max(_LABEL_INSET, min(max_x, int(x)))
             for x in (x1, x2 - width, (x1 + x2 - width) // 2, x1 - width - 3, x2 + 3)
         ))
-        ys = tuple(dict.fromkeys(
-            max(_LABEL_INSET, min(max_y, int(y + offset)))
-            for offset in (0, -step, step, -2 * step, 2 * step)
-            for y in y_choices
-        ))
-        columns = [(x, (x - 1) // 2, (x + width + 2) // 2 - (x - 1) // 2) for x in xs]
-        for y in ys:
-            row = (y - 1) // 2
-            rows = (y + height + 2) // 2 - row
-            for x, column, cols in columns:
-                cells = _label_cell_mask(self.stride, cols, rows) << (row * self.stride + column)
-                if self.occupied & cells:
+        columns = [
+            (x, ((1 << ((x + width + 2) // 2 - (col := (x - 1) // 2))) - 1) << col)
+            for x in xs
+        ]
+        row_masks = self.row_masks
+        tested_rows = set()
+        for offset in (0, -step, step, -2 * step, 2 * step):
+            for base_y in y_choices:
+                y = max(_LABEL_INSET, min(max_y, int(base_y + offset)))
+                if y in tested_rows:
                     continue
-                self.occupied |= cells
-                self.labels.append((x, y, width, height, parts, widths, ascent, color))
-                center_x, center_y = x + width // 2, y + height // 2
-                anchor = (int(max(x1, min(x2, center_x))), int(max(y1, min(y2, center_y))))
-                edge = (max(x, min(x + width - 1, anchor[0])), max(y, min(y + height - 1, anchor[1])))
-                if abs(edge[0] - anchor[0]) + abs(edge[1] - anchor[1]) >= 10:
-                    self.leaders.append((anchor, edge))
-                return x, y, x + width, y + height
+                tested_rows.add(y)
+                row = (y - 1) // 2
+                end_row = (y + height + 2) // 2
+                for x, span in columns:
+                    conflict = False
+                    for r in range(row, end_row):
+                        if row_masks[r] & span:
+                            conflict = True
+                            break
+                    if conflict:
+                        continue
+                    for r in range(row, end_row):
+                        row_masks[r] |= span
+                    self.labels.append((x, y, width, height, parts, widths, ascent, color))
+                    center_x, center_y = x + width // 2, y + height // 2
+                    anchor = (int(max(x1, min(x2, center_x))), int(max(y1, min(y2, center_y))))
+                    edge = (max(x, min(x + width - 1, anchor[0])), max(y, min(y + height - 1, anchor[1])))
+                    if abs(edge[0] - anchor[0]) + abs(edge[1] - anchor[1]) >= 10:
+                        self.leaders.append((anchor, edge))
+                    return x, y, x + width, y + height
         return None
 
     def draw(self, frame):
@@ -607,7 +647,7 @@ class RealVideoCVPipeline:
                 self.yolo_model = YOLO(weights_path)
                 self.detector_backend = "yolov8"
             except Exception as e:
-                print(f"[CVPipeline] Ultralytics load error: {e}")
+                logging.getLogger(__name__).warning("[CVPipeline] Ultralytics load error: %s", e)
 
         # Use the quantized export only with its exact source weights. Custom
         # weights and explicit benchmark sizes keep their normal PyTorch path.
@@ -617,7 +657,7 @@ class RealVideoCVPipeline:
         if self.yolo_model is not None and inference_size is None and manifest.is_file():
             try:
                 import openvino as ov
-                compatible = hashlib.sha256(weights.read_bytes()).hexdigest() == manifest.read_text().strip()
+                compatible = hashlib.sha256(weights.read_bytes()).hexdigest() == manifest.read_text(encoding="utf-8").strip()
                 if compatible and "CPU" in ov.Core().available_devices:
                     self.aerial_cpu_model = YOLO(str(optimized), task="detect")
                     specialist = optimized.parent / "visdrone11n_int8_openvino_model"
@@ -637,12 +677,12 @@ class RealVideoCVPipeline:
                 self.hog_detector.setSVMDetector(cv2.HOGDescriptor_getDefaultPeopleDetector())
                 self.detector_backend = "opencv_hog"
             except Exception as e:
-                print(f"[CVPipeline] OpenCV HOG fallback error: {e}")
+                logging.getLogger(__name__).warning("[CVPipeline] OpenCV HOG fallback error: %s", e)
 
         try:
             self.open_video(video_source)
         except ValueError as exc:
-            print(f"[CVPipeline] {exc}")
+            logging.getLogger(__name__).warning("[CVPipeline] %s", exc)
 
     def _stop_reader(self):
         stop = self._reader_stop
@@ -793,7 +833,7 @@ class RealVideoCVPipeline:
             self.total_frames = int(candidate.get(cv2.CAP_PROP_FRAME_COUNT))
             self.fps = float(candidate.get(cv2.CAP_PROP_FPS))
 
-    def detect_pedestrians(self, frame: np.ndarray) -> List[Dict[str, Any]]:
+    def detect_pedestrians(self, frame: np.ndarray, *, measure_sharpness=True, tracking_frame=None) -> List[Dict[str, Any]]:
         """
         Runs real computer vision object detection on an actual image frame.
         Uses YOLOv8 if loaded; otherwise uses OpenCV HOG default people detector.
@@ -810,7 +850,7 @@ class RealVideoCVPipeline:
                 motion_active = optimized and self.aerial_person_detector is not None
                 if motion_active:
                     try:
-                        rows = self.aerial_person_detector.detect(frame)
+                        rows = self.aerial_person_detector.detect(frame, tracking_frame=tracking_frame)
                     except Exception as exc:
                         logging.getLogger(__name__).warning("Disabling EdgeFirst aerial detector: %s", exc)
                         self.aerial_person_detector = None
@@ -886,26 +926,28 @@ class RealVideoCVPipeline:
                             y1, y2 = max(0, round(y1 - dy)), min(h, round(y2 + dy))
                         box_w = x2 - x1
                         box_h = y2 - y1
+                        if motion_active and self.aerial_person_detector.tiled and cls_id == 0 and box_w < 12:
+                            continue
                         if street_riders is not None and cls_id == 0 and 0 < box_h < 45:
                             if box_w >= .94 * box_h or (box_w >= .85 * box_h and street_riders[row_index]):
                                 continue
                         if box_w > 5 and box_h > 5:
                             crop = frame[y1:y2, x1:x2]
-                            gray_crop = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY) if len(crop.shape) == 3 else crop
-                            laplacian = cv2.Laplacian(gray_crop, cv2.CV_16S)
-                            _, stddev = cv2.meanStdDev(laplacian)
-                            sharpness = float(stddev[0, 0]) ** 2
-                            detections.append({
+                            detection = {
                                 "cls_id": cls_id,
                                 "cls_name": "person" if cls_id == 0 else "vehicle",
                                 "conf": round(conf, 3),
                                 "bbox": (x1, y1, x2, y2),
                                 "w": box_w,
                                 "h": box_h,
-                                "laplacian_var": round(sharpness, 2),
                                 "norm_center": ((x1 + x2) / (2.0 * w), y2 / float(h)),
                                 "crop": crop
-                            })
+                            }
+                            if measure_sharpness and cls_id == 0:
+                                gray_crop = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY) if crop.ndim == 3 else crop
+                                _, stddev = cv2.meanStdDev(cv2.Laplacian(gray_crop, cv2.CV_16S))
+                                detection["laplacian_var"] = round(float(stddev[0, 0]) ** 2, 2)
+                            detections.append(detection)
                 if motion_active:
                     # Box calibration and motion alignment can reintroduce
                     # duplicate boxes after the detector's own suppression.
@@ -1022,12 +1064,15 @@ class RealVideoCVPipeline:
         geofence_enabled: bool = False,
         restricted_zone_norm: Optional[List[Tuple[float, float]]] = None,
         vision_mode: str = "rgb",
+        stage_timings: Optional[Dict[str, float]] = None,
     ) -> Tuple[np.ndarray, List[Dict[str, Any]], Dict[str, Any], QualityGateResult]:
         """Process one decoded frame. A watchlist never identifies someone by color or box order."""
+        collect_perf = stage_timings is not None
         with self.lock:
             if self.cap is None or not self.cap.isOpened():
                 self._stop_reader()
                 raise RuntimeError("No readable video source")
+            t_decode0 = time.perf_counter() if collect_perf else 0.0
             if self.pending_frame is not None:
                 frame = self.pending_frame
                 self.pending_frame = None
@@ -1061,17 +1106,43 @@ class RealVideoCVPipeline:
                         self._start_reader()
                 if not ok or frame is None:
                     raise RuntimeError("Video frame could not be decoded")
+            if collect_perf:
+                stage_timings["decode_ms"] = (time.perf_counter() - t_decode0) * 1000.0
             self.frame_index += 1
             recompute_flow = self.prev_gray is not None and (
                 self._cached_flow is None or (self.frame_index - 1) % 3 == 0
             )
+            h, w = frame.shape[:2]
+            longest = max(h, w)
+            tracking_frame = None
+            t_track_resize0 = time.perf_counter() if collect_perf else 0.0
+            if self.aerial_person_detector is not None and (w >= 1708 or h >= 960):
+                scale = min(.5, 960.0 / longest)
+                tracking_frame = cv2.resize(frame, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+            if collect_perf:
+                stage_timings["tracking_resize_ms"] = (time.perf_counter() - t_track_resize0) * 1000.0
+            preview_timing = {} if collect_perf else None
             preview_task = None
             if self.motion_worker is not None and self.aerial_person_detector is not None and max(frame.shape[:2]) >= 960:
-                preview_task = self.motion_worker.submit(_prepare_preview, frame, self.prev_gray, recompute_flow)
+                preview_task = self.motion_worker.submit(
+                    _prepare_preview, frame, self.prev_gray, recompute_flow, tracking_frame, preview_timing
+                )
             else:
-                preview = _prepare_preview(frame, self.prev_gray, recompute_flow)
-            detections = self.detect_pedestrians(frame)
+                preview = _prepare_preview(frame, self.prev_gray, recompute_flow, tracking_frame, preview_timing)
+            t_infer0 = time.perf_counter() if collect_perf else 0.0
+            detections = self.detect_pedestrians(
+                frame, measure_sharpness=bool(watchlist or geofence_enabled), tracking_frame=tracking_frame
+            )
+            if collect_perf:
+                t_infer1 = time.perf_counter()
+                stage_timings["inference_ms"] = (t_infer1 - t_infer0) * 1000.0
             gray, motion, disp_base = preview_task.result() if preview_task is not None else preview
+            if collect_perf:
+                t_wait1 = time.perf_counter()
+                stage_timings["preview_wait_ms"] = (t_wait1 - t_infer1) * 1000.0
+                stage_timings["preview_resize_ms"] = preview_timing.get("preview_resize_ms", 0.0)
+                stage_timings["farneback_flow_ms"] = preview_timing.get("farneback_flow_ms", 0.0)
+            t_post0 = time.perf_counter() if collect_perf else 0.0
             mean_luma = round(float(np.mean(gray)), 1)
             people = [d for d in detections if d["cls_id"] == 0]
             if motion is not None:
@@ -1106,6 +1177,7 @@ class RealVideoCVPipeline:
             quality = evaluate_face_quality_gate(
                 people[0]["crop"] if people else None,
                 pitch_deg,
+                blur_score=people[0].get("laplacian_var") if people else None,
             )
 
             track_ids = self._assign_tracks(people) if (watchlist or geofence_enabled) else [f"TRK-{i + 1:03d}" for i in range(len(people))]
@@ -1141,6 +1213,10 @@ class RealVideoCVPipeline:
                 t for t in watchlist.values()
                 if isinstance(t, dict) and t.get("appearance_profile")
             ] if watchlist else []
+            prepared_targets = [
+                (t.get("target_id"), t.get("target_name"), _target_profile_arrays(t["appearance_profile"]))
+                for t in active_targets
+            ]
 
             for tid, d in zip(track_ids, people):
                 x1, y1, x2, y2 = d["bbox"]
@@ -1167,20 +1243,29 @@ class RealVideoCVPipeline:
                 best_id: Optional[str] = None
                 best_name: Optional[str] = None
                 is_match = False
-                if active_targets:
+                if prepared_targets:
                     best_score = -1.0
-                    for target in active_targets:
-                        sim = compare_appearance(d["crop"], target["appearance_profile"])
+                    crop = d["crop"]
+                    crop_arrays = _crop_appearance_arrays(crop) if (crop is not None and crop.size > 0) else None
+                    for target_id, target_name, target_arrays in prepared_targets:
+                        if crop_arrays is None or target_arrays is None:
+                            sim = 0.0
+                        else:
+                            sim = _compare_prepared_appearance(crop_arrays, target_arrays)
                         if sim > best_score:
                             best_score = sim
-                            best_id = target.get("target_id")
-                            best_name = target.get("target_name")
+                            best_id = target_id
+                            best_name = target_name
                     if best_score >= 0.0:
                         best_sim = round(best_score, 3)
                         is_match = best_score >= 0.72
 
                 if active_targets or geofence_enabled:
-                    person_gate = evaluate_face_quality_gate(d["crop"], pitch_deg)
+                    person_gate = evaluate_face_quality_gate(
+                        d["crop"],
+                        pitch_deg,
+                        blur_score=d.get("laplacian_var"),
+                    )
                     tracked_records.append({
                         "track_id": tid,
                         "bbox": [x1, y1, x2, y2],
@@ -1210,9 +1295,13 @@ class RealVideoCVPipeline:
 
             self._last_crops = {tid: d["crop"] for tid, d in zip(track_ids, people) if d.get("crop") is not None and d["crop"].size > 0}
             crowd["geofence_breaches"] = geofence_breaches
+            if collect_perf:
+                t_post1 = time.perf_counter()
+                stage_timings["tracking_qg_reid_ms"] = (t_post1 - t_post0) * 1000.0
 
             # Scale display/overlay/blur rendering to at most 854x480 while keeping detection coordinates intact
-            if disp_base is not frame:
+            owns_disp = disp_base is not frame
+            if owns_disp:
                 disp_blur = [
                     (int(bx1 * sx), int(by1 * sy), int(bx2 * sx), int(by2 * sy), flag)
                     for bx1, by1, bx2, by2, flag in blur_boxes
@@ -1230,7 +1319,15 @@ class RealVideoCVPipeline:
                 disp_people_boxes = [d["bbox"] for d in people]
                 disp_poly = poly_pts
 
-            annotated = blur_non_target_bystanders(disp_base, disp_blur) if privacy_blur else disp_base.copy()
+            t_blur0 = time.perf_counter() if collect_perf else 0.0
+            annotated = (
+                blur_non_target_bystanders(disp_base, disp_blur, inplace=owns_disp)
+                if privacy_blur
+                else (disp_base if owns_disp else disp_base.copy())
+            )
+            if collect_perf:
+                t_blur1 = time.perf_counter()
+                stage_timings["privacy_blur_ms"] = (t_blur1 - t_blur0) * 1000.0
             if vision_mode != "rgb":
                 annotated = apply_vision_mode(annotated, vision_mode)
             if show_flow_overlay and flow is not None:
@@ -1285,4 +1382,6 @@ class RealVideoCVPipeline:
                 for score, box in vehicles:
                     labels.place(("VEHICLE", *score), box)
                 labels.draw(annotated)
+            if collect_perf:
+                stage_timings["hud_overlay_ms"] = (time.perf_counter() - t_blur1) * 1000.0
             return annotated, tracked_records, crowd, quality

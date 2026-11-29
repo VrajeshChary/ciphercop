@@ -1,0 +1,55 @@
+--- a/benchmarks/compare_visdrone.py
++++ b/benchmarks/compare_visdrone.py
+@@ -99,6 +99,7 @@
+ 
+     class Observed(implementation):
+         def detect_pedestrians(self, frame, **options):
++            self.observed_frame = frame
+             self.observed = super().detect_pedestrians(frame, **options)
+             return self.observed
+ 
+@@ -110,6 +111,18 @@
+         raise ValueError(f"Annotation checksum differs for {scene.name}")
+     labels = np.loadtxt(annotation_file, delimiter=",", usecols=range(10), dtype=int)
+     source = str(scene / "%07d.jpg")
++    assert first == 1
++    sampled = (1, 4, 7, 10)
++    reference = {}
++    capture = cv2.VideoCapture(source)
++    try:
++        for index in range(1, max(sampled) + 1):
++            ok, image = capture.read()
++            assert ok and image is not None, index
++            if index in sampled:
++                reference[index] = hashlib.sha256(image[::32, ::32].tobytes()).hexdigest()
++    finally:
++        capture.release()
+     pipe = Observed(source, weights_path=str(weights))
+     if pipe.detector_backend == "opencv_hog":
+         raise RuntimeError("Unexpected substitute detector")
+@@ -117,6 +130,7 @@
+     # clears playback state before scoring, including optical flow history.
+     for _ in range(3):
+         pipe.process_next_frame({}, {})
++    pipe.close()
+     pipe.open_video(source)
+     if first > 1:
+         assert pipe.cap.set(cv2.CAP_PROP_POS_FRAMES, first - 1)
+@@ -144,6 +158,8 @@
+             _, _, crowd, _ = pipe.process_next_frame({}, {})
+             durations.append(time.perf_counter() - start)
+             assert crowd["source_frame"] == idx
++            if idx in reference:
++                assert hashlib.sha256(pipe.observed_frame[::32, ::32].tobytes()).hexdigest() == reference[idx], (profile, idx)
+             if expected_backend is not None and crowd["detector_backend"] != expected_backend:
+                 raise RuntimeError(f"Expected {expected_backend}, got {crowd['detector_backend']}")
+             boxes = pipe.observed
+@@ -173,7 +189,7 @@
+                   torch_threads=torch.get_num_threads(), opencv_threads=cv2.getNumThreads(),
+                   torch=str(torch.__version__), ultralytics=ultralytics.__version__, opencv=cv2.__version__)
+     (out / f"{profile}.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
+-    pipe.cap.release()
++    pipe.close(shutdown_workers=True)
+     print(scene.name, profile, json.dumps(result), flush=True)
+ 
+ 

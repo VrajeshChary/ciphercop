@@ -15,8 +15,15 @@ import { WatchlistDirectoryView } from './components/WatchlistDirectoryView';
 import { TamperVerificationModal } from './components/TamperVerificationModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ToastContainer, type ToastItem, type ToastTone } from './components/ToastContainer';
+import { CopyableCoords } from './components/CopyButton';
 import { extractApiError, errorMessage } from './utils/apiError';
 import { formatIstTime } from './utils/timeFormat';
+import {
+  loadSoundPreference,
+  playTacticalChime,
+  primeTacticalAudio,
+  saveSoundPreference,
+} from './utils/tacticalAudio';
 import { Lock, Wifi, WifiOff, Loader2 } from 'lucide-react';
 
 export const App: React.FC = () => {
@@ -49,10 +56,29 @@ export const App: React.FC = () => {
   const [geofenceActive, setGeofenceActive] = useState(false);
   const [visionMode, setVisionMode] = useState<'rgb' | 'low_light_clahe' | 'thermal_lut'>('rgb');
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(() => loadSoundPreference());
+  const soundEnabledRef = useRef<boolean>(soundEnabled);
+  const prevAlertFlagsRef = useRef({
+    crushRed: false,
+    gpsSpoof: false,
+    geofence: false,
+  });
+  const seenAlertIdsRef = useRef<Set<string> | null>(null);
   const toastTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
   const sealInFlightRef = useRef(false);
   const resetInFlightRef = useRef(false);
   const lowBwInFlightRef = useRef(false);
+
+  const handleToggleSound = useCallback(() => {
+    const next = !soundEnabledRef.current;
+    soundEnabledRef.current = next;
+    setSoundEnabled(next);
+    saveSoundPreference(next);
+    if (next) {
+      primeTacticalAudio();
+      playTacticalChime('warning');
+    }
+  }, []);
 
   const dismissToast = useCallback((id: string) => {
     setToasts(prev => prev.filter(t => t.id !== id));
@@ -75,6 +101,27 @@ export const App: React.FC = () => {
       timers.clear();
     };
   }, []);
+
+  useEffect(() => {
+    if (seenAlertIdsRef.current === null) {
+      seenAlertIdsRef.current = new Set(alerts.map(a => a.alert_id));
+      return;
+    }
+    const seen = seenAlertIdsRef.current;
+    let triggerSeverity: 'critical' | 'warning' | null = null;
+    for (const a of alerts) {
+      if (seen.has(a.alert_id)) continue;
+      seen.add(a.alert_id);
+      if (a.type === 'RED_CRUSH_WARNING' || a.type === 'GPS_SPOOF_WARNING') {
+        triggerSeverity = 'critical';
+      } else if (a.type === 'GEOFENCE_INTRUSION' && triggerSeverity === null) {
+        triggerSeverity = 'warning';
+      }
+    }
+    if (triggerSeverity && soundEnabledRef.current) {
+      playTacticalChime(triggerSeverity);
+    }
+  }, [alerts]);
 
   const wsRef = useRef<WebSocket | null>(null);
   // 1. Fetch initial mission state (shared helper with AbortSignal safety)
@@ -156,6 +203,29 @@ export const App: React.FC = () => {
       }
       setLowBwMode(Boolean(data.low_bw_mode));
       setRingBufferCount(data.vault_status?.ring_buffer_count ?? 0);
+
+      const isCrushRed =
+        data.crowd?.status === 'RED' ||
+        data.crowd?.alert_level === 'RED_CRUSH_WARNING';
+      const isGpsSpoof =
+        data.telemetry_status === 'GPS_ANOMALY_HOLD' ||
+        data.gps_spoof_warning?.warning === 'GPS_SPOOF_WARNING';
+      const isGeofence = Boolean(
+        data.geofence_enabled && data.tracked_persons?.some(p => p.geofence_breach),
+      );
+      const prevFlags = prevAlertFlagsRef.current;
+      if (soundEnabledRef.current) {
+        if ((isCrushRed && !prevFlags.crushRed) || (isGpsSpoof && !prevFlags.gpsSpoof)) {
+          playTacticalChime('critical');
+        } else if (isGeofence && !prevFlags.geofence) {
+          playTacticalChime('warning');
+        }
+      }
+      prevAlertFlagsRef.current = {
+        crushRed: isCrushRed,
+        gpsSpoof: isGpsSpoof,
+        geofence: isGeofence,
+      };
       const nextDensity = data.crowd?.density_ppm2;
       if (lastSourceVideo !== data.source_video) {
         lastSourceVideo = data.source_video;
@@ -472,6 +542,7 @@ export const App: React.FC = () => {
         setFrameAgeMs(null);
         setLowBwMode(false);
         setGeofenceActive(false);
+        setVisionMode('rgb');
         setRingBufferCount(0);
         setFps(null);
         setBandwidthKbps(null);
@@ -508,12 +579,15 @@ export const App: React.FC = () => {
     }
   }, [missionId, loadInitialData, addToast]);
 
-  const pendingAlertsCount = alerts.filter(a => a.status === 'PENDING_CONFIRMATION').length;
+  const pendingAlertsCount = alerts.filter(
+    a => a.status === 'PENDING_CONFIRMATION' || a.status === 'PENDING_REVIEW',
+  ).length;
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col font-sans">
       {/* 1. Top Command Navigation Bar */}
       <TopCommandBar
+        key={wsSessionKey}
         missionId={missionId}
         fps={fps}
         bandwidthKbps={bandwidthKbps}
@@ -534,6 +608,8 @@ export const App: React.FC = () => {
         onVisionModeChange={setVisionMode}
         lowLight={Boolean(currentFrame?.crowd?.low_light)}
         gpsAnomaly={currentFrame?.telemetry_status === 'GPS_ANOMALY_HOLD'}
+        soundEnabled={soundEnabled}
+        onToggleSound={handleToggleSound}
       />
 
       {/* Disconnection Banner */}
@@ -630,6 +706,7 @@ export const App: React.FC = () => {
             <WatchlistDirectoryView
               watchlist={watchlist}
               onAddTarget={handleAddWatchlistTarget}
+              onNotify={addToast}
             />
           </ErrorBoundary>
         )}
@@ -680,11 +757,13 @@ export const App: React.FC = () => {
               </strong>
             </span>
             <span>·</span>
-            <span>
-              GPS:{' '}
-              <strong className="inline-block min-w-[168px] text-slate-800 font-mono tabular-nums">
-                {currentFrame?.drone?.lat?.toFixed(5) ?? '—'}° N, {currentFrame?.drone?.lon?.toFixed(5) ?? '—'}° E
-              </strong>
+            <span className="inline-flex items-center gap-1">
+              <span>GPS:</span>
+              <CopyableCoords
+                lat={currentFrame?.drone?.lat}
+                lon={currentFrame?.drone?.lon}
+                className="min-w-[172px] font-semibold text-slate-800"
+              />
             </span>
             <span>·</span>
             <span>

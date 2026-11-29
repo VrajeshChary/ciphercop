@@ -1,16 +1,17 @@
-import os
 from io import BytesIO
+from pathlib import Path
 from typing import Dict
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 
+from backend.forensic_vault import atomic_file_write
 from backend.routers.auth import get_current_user
 from backend.schemas import ErrorResponse
 from backend.security import enforce_upload_stream_size, seal_rate_limiter, validate_safe_id
 from backend.state import HAS_REPORTLAB, audit_logger, generate_bsa63_pdf, get_db, get_vault
 
-router = APIRouter(tags=["forensics"])
+router = APIRouter(tags=["Forensics & BSA-63"])
 
 
 @router.post(
@@ -31,11 +32,14 @@ def seal_evidence(request: Request, mission_id: str, evidence_id: str, notes: st
             officer_id=user.get("username", ""),
             notes=clean_notes,
         )
-        bundle_path = os.path.join(vault.storage_dir, cert["storage_files"]["original_file"])
+        bundle_path = str(Path(vault.storage_dir) / cert["storage_files"]["original_file"])
         get_db().save_sealed_record(cert, file_path=bundle_path)
         if HAS_REPORTLAB:
-            pdf_path = os.path.join(vault.storage_dir, f"{evidence_id}_BSA63.pdf")
-            generate_bsa63_pdf(cert, pdf_path)
+            pdf_path = Path(vault.storage_dir) / f"{evidence_id}_BSA63.pdf"
+            pdf_buf = BytesIO()
+            generate_bsa63_pdf(cert, pdf_buf)
+            with atomic_file_write(pdf_path, binary=True) as pdf_out:
+                pdf_out.write(pdf_buf.getvalue())
             cert["pdf_download_url"] = f"/api/v1/evidence/{evidence_id}/download_pdf"
         else:
             cert["pdf_download_url"] = None
@@ -61,13 +65,13 @@ def seal_evidence(request: Request, mission_id: str, evidence_id: str, notes: st
         raise HTTPException(status_code=400, detail=msg) from exc
 
 
-@router.get("/api/v1/evidence/list")
+@router.get("/api/v1/evidence/list", summary="List all sealed BSA-2023 evidence artifacts")
 def list_sealed_evidence():
     return get_vault().get_all_sealed_evidence()
 
 
-@router.get("/api/v1/evidence/{evidence_id}/download_pdf")
-@router.get("/api/v1/evidence/{evidence_id}/pdf")
+@router.get("/api/v1/evidence/{evidence_id}/download_pdf", summary="Download BSA-2023 Section 63(4) certificate PDF")
+@router.get("/api/v1/evidence/{evidence_id}/pdf", summary="Download BSA-2023 Section 63(4) certificate PDF")
 def download_evidence_pdf(evidence_id: str):
     evidence_id = validate_safe_id(evidence_id, "evidence_id")
     if not HAS_REPORTLAB:
@@ -84,18 +88,18 @@ def download_evidence_pdf(evidence_id: str):
     )
 
 
-@router.post("/api/v1/evidence/verify")
+@router.post("/api/v1/evidence/verify", summary="Verify uploaded evidence file against sealed SHA-256 digest")
 def verify_evidence(evidence_id: str = Form(...), file: UploadFile = File(...)):
     evidence_id = validate_safe_id(evidence_id, "evidence_id")
     enforce_upload_stream_size(file)
     vault = get_vault()
     if vault.get_sealed_certificate(evidence_id) is None:
         raise HTTPException(status_code=404, detail="Unknown evidence record.")
-    filename = os.path.basename((file.filename or "candidate").replace(chr(92), "/"))
+    filename = Path((file.filename or "candidate").replace(chr(92), "/")).name
     return vault.verify_stream(evidence_id, file.file, filename)
 
 
-@router.post("/api/v1/evidence/{evidence_id}/verify-original")
+@router.post("/api/v1/evidence/{evidence_id}/verify-original", summary="Verify stored original evidence integrity on disk")
 def verify_original(evidence_id: str):
     evidence_id = validate_safe_id(evidence_id, "evidence_id")
     result = get_vault().verify_file_on_disk(evidence_id)
@@ -104,12 +108,12 @@ def verify_original(evidence_id: str):
     return result
 
 
-@router.get("/api/v1/evidence/{evidence_id}/bundle")
-@router.get("/api/v1/evidence/{evidence_id}/download_clip")
+@router.get("/api/v1/evidence/{evidence_id}/bundle", summary="Download raw sealed BSA-2023 frame and evidence bundle")
+@router.get("/api/v1/evidence/{evidence_id}/download_clip", summary="Download raw sealed BSA-2023 frame and evidence bundle")
 def download_evidence_bundle(evidence_id: str):
     evidence_id = validate_safe_id(evidence_id, "evidence_id")
     path = get_vault().get_bundle_path(evidence_id)
-    if not path or not os.path.isfile(path):
+    if not path or not Path(path).is_file():
         raise HTTPException(status_code=404, detail="Stored evidence file unavailable.")
     is_mp4 = path.lower().endswith(".mp4")
     media_type = "video/mp4" if is_mp4 else "application/octet-stream"

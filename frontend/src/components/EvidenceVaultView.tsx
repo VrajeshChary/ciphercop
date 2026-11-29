@@ -13,6 +13,9 @@ import {
   XCircle,
   Loader2
 } from 'lucide-react';
+import { CopyButton, CopyableHash } from './CopyButton';
+import { FileDropzone } from './FileDropzone';
+import { validateUploadFile } from '../utils/fileValidation';
 
 interface VerificationResult {
   evidence_id: string;
@@ -77,6 +80,12 @@ export const EvidenceVaultView: React.FC<Props> = ({
   const handleUploadAndVerify = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!candidateFile || isVerifying) return;
+    const validationErr = validateUploadFile(candidateFile, 'evidence');
+    if (validationErr) {
+      setErrorMsg(validationErr);
+      onNotify?.('error', validationErr);
+      return;
+    }
 
     setIsVerifying(true);
     setVerificationResult(null);
@@ -150,27 +159,38 @@ export const EvidenceVaultView: React.FC<Props> = ({
         <div className="bg-white p-5 rounded-lg border border-slate-200 shadow-sm space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <FileCheck className="w-5 h-5 text-emerald-600" />
                 <h3 className="font-bold text-slate-900 text-base">
                   Sealed evidence: {sealedEvidence.evidence_id}
                 </h3>
+                <CopyButton value={sealedEvidence.evidence_id} label="Evidence ID" />
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-semibold bg-emerald-100 text-emerald-800 border border-emerald-300">
                   <CheckCircle2 className="w-3 h-3 text-emerald-700 shrink-0" />
                   <span>SEALED</span>
                 </span>
               </div>
-              <div className="text-xs text-slate-500 mt-0.5">
-                Mission: <span className="text-slate-700 font-medium">{sealedEvidence.mission_id}</span> ·
-                Device: <span className="text-slate-700 font-medium">{sealedEvidence.device_identifier}</span> ·
-                Sealed At (UTC):{' '}
-                <span
-                  title={`IST: ${formatIstDateTime(sealedEvidence.sealed_utc)}`}
-                  className="text-slate-700 font-medium font-mono tabular-nums"
-                >
-                  {formatUtcIso(sealedEvidence.sealed_utc)}
-                </span>{' '}
-                <span className="text-slate-500 font-mono tabular-nums">({formatIstTime(sealedEvidence.sealed_utc)})</span>
+              <div className="text-xs text-slate-500 mt-0.5 flex flex-wrap items-center gap-1.5">
+                <span className="inline-flex items-center gap-1">
+                  <span>Mission:</span>
+                  <span className="text-slate-700 font-medium font-mono tabular-nums">{sealedEvidence.mission_id}</span>
+                  <CopyButton value={sealedEvidence.mission_id} label="Mission ID" />
+                </span>
+                <span>·</span>
+                <span>
+                  Device: <span className="text-slate-700 font-medium">{sealedEvidence.device_identifier}</span>
+                </span>
+                <span>·</span>
+                <span>
+                  Sealed At (UTC):{' '}
+                  <span
+                    title={`IST: ${formatIstDateTime(sealedEvidence.sealed_utc)}`}
+                    className="text-slate-700 font-medium font-mono tabular-nums"
+                  >
+                    {formatUtcIso(sealedEvidence.sealed_utc)}
+                  </span>{' '}
+                  <span className="text-slate-500 font-mono tabular-nums">({formatIstTime(sealedEvidence.sealed_utc)})</span>
+                </span>
               </div>
             </div>
 
@@ -197,8 +217,12 @@ export const EvidenceVaultView: React.FC<Props> = ({
                 <Hash className="w-3.5 h-3.5 text-blue-600" />
                 <span>Raw Frame Bitstream SHA-256 Digest:</span>
               </div>
-              <div className="font-mono text-slate-900 break-all text-[11px] bg-white p-2 rounded border border-slate-200 select-all">
-                {sealedEvidence.raw_file_sha256}
+              <div className="font-mono text-slate-900 text-[11px] bg-white p-2 rounded border border-slate-200">
+                <CopyableHash
+                  hash={sealedEvidence.raw_file_sha256}
+                  label="BSA-2023 SHA-256 hash"
+                  className="text-slate-900"
+                />
               </div>
               <div className="text-[11px] text-slate-500 font-mono tabular-nums">
                 File Size: <span className="font-semibold text-slate-700">{sealedEvidence.raw_file_size_bytes} bytes</span> ·
@@ -209,13 +233,22 @@ export const EvidenceVaultView: React.FC<Props> = ({
             <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 space-y-1.5">
               <div className="text-slate-500 font-medium flex items-center gap-1">
                 <Hash className="w-3.5 h-3.5 text-emerald-600" />
-                <span>SHA-256 of frame digests:</span>
+                <span>Merkle Root (SHA-256 of frame digests):</span>
               </div>
-              <div className="font-mono text-slate-900 break-all text-[11px] bg-white p-2 rounded border border-slate-200 select-all">
-                {sealedEvidence.merkle_root_sha256}
+              <div className="font-mono text-slate-900 text-[11px] bg-white p-2 rounded border border-slate-200">
+                <CopyableHash
+                  hash={sealedEvidence.merkle_root_sha256}
+                  label="Merkle root SHA-256"
+                  className="text-slate-900"
+                />
               </div>
-              <div className="text-[11px] text-slate-500 truncate">
-                Chained Ledger Hash: <span className="font-mono text-slate-700">{sealedEvidence.chained_ledger_sha256?.substring(0, 24)}...</span>
+              <div className="text-[11px] text-slate-500 flex items-center gap-1.5">
+                <span>Chained Ledger Hash:</span>
+                <CopyableHash
+                  hash={sealedEvidence.chained_ledger_sha256}
+                  label="Chained ledger SHA-256"
+                  className="text-slate-700"
+                />
               </div>
             </div>
           </div>
@@ -243,18 +276,28 @@ export const EvidenceVaultView: React.FC<Props> = ({
             </div>
 
             {/* Candidate File Upload Form */}
-            <form onSubmit={handleUploadAndVerify} className="bg-slate-50 p-4 rounded-lg border border-slate-200 space-y-2 text-xs">
+            <form onSubmit={handleUploadAndVerify} className="bg-slate-50 p-4 rounded-lg border border-slate-200 space-y-2.5 text-xs">
               <label className="block font-medium text-slate-700">
                 Choose a copy of the sealed bundle to verify
               </label>
-              <div className="flex items-center gap-2">
-                <input
-                  type="file"
-                  accept="*/*"
-                  disabled={isVerifying}
-                  onChange={(e) => { setCandidateFile(e.target.files?.[0] ?? null); setVerificationResult(null); setErrorMsg(null); }}
-                  className="flex-1 text-xs text-slate-600 file:mr-2 file:py-1 file:px-3 file:rounded file:border file:border-slate-300 file:text-xs file:bg-white file:text-slate-700 cursor-pointer"
-                />
+              <FileDropzone
+                kind="evidence"
+                accept="*/*"
+                file={candidateFile}
+                onFileSelect={(selected) => {
+                  setCandidateFile(selected);
+                  setVerificationResult(null);
+                  setErrorMsg(null);
+                }}
+                onValidationError={(msg) => {
+                  setErrorMsg(msg);
+                  onNotify?.('error', msg);
+                }}
+                label="Drag & drop sealed bundle copy, or click to browse"
+                hint="Any candidate file (.bin, .mp4, etc.) · Must be > 0 bytes"
+                disabled={isVerifying}
+              />
+              <div className="flex justify-end">
                 <button
                   type="submit"
                   disabled={!candidateFile || isVerifying}
@@ -300,15 +343,21 @@ export const EvidenceVaultView: React.FC<Props> = ({
                         <span className="text-slate-500">File: </span>
                         <span className="text-slate-800">{verificationResult.filename} ({verificationResult.candidate_size_bytes} bytes)</span>
                       </div>
-                      <div className="truncate">
-                        <span className="text-slate-500">Expected SHA-256: </span>
-                        <span className="text-slate-800">{verificationResult.expected_sha256}</span>
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-slate-500 shrink-0">Expected SHA-256: </span>
+                        <CopyableHash
+                          hash={verificationResult.expected_sha256}
+                          label="Expected SHA-256"
+                          className="text-slate-800"
+                        />
                       </div>
-                      <div className="truncate">
-                        <span className="text-slate-500">Computed SHA-256: </span>
-                        <span className={verificationResult.status === 'VERIFIED_INTACT' ? 'text-emerald-700 font-bold' : 'text-red-700 font-bold'}>
-                          {verificationResult.computed_sha256}
-                        </span>
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-slate-500 shrink-0">Computed SHA-256: </span>
+                        <CopyableHash
+                          hash={verificationResult.computed_sha256}
+                          label="Computed SHA-256"
+                          className={verificationResult.status === 'VERIFIED_INTACT' ? 'text-emerald-700 font-bold' : 'text-red-700 font-bold'}
+                        />
                       </div>
                     </div>
                   </div>

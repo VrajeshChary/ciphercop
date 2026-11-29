@@ -1,25 +1,35 @@
 """CPU aerial person detection with motion-aligned support for overlapping people."""
+from functools import lru_cache
+
 import cv2
 import numpy as np
 
+_MOTION_POINTS = np.array([[.5, .5], [.35, .25], [.65, .25], [.35, .7], [.65, .7]], np.float32)
+_PATCH_AXIS = np.linspace(.1, .9, 7, dtype=np.float32)
+
+
+@lru_cache(maxsize=16)
+def _camera_grid(h, w):
+    return np.stack(np.meshgrid(np.linspace(4, w - 5, 14), np.linspace(4, h - 5, 8)), axis=-1).reshape(-1, 2)
+
 
 def box_iou(a, b):
-    intersection = np.maximum(0, np.minimum(a[:, None, 2:4], b[:, 2:4])
-                              - np.maximum(a[:, None, :2], b[:, :2])).prod(axis=2)
-    areas = (a[:, 2:4] - a[:, :2]).prod(axis=1)
-    other_areas = (b[:, 2:4] - b[:, :2]).prod(axis=1)
+    width = np.minimum(a[:, None, 2], b[:, 2]) - np.maximum(a[:, None, 0], b[:, 0])
+    height = np.minimum(a[:, None, 3], b[:, 3]) - np.maximum(a[:, None, 1], b[:, 1])
+    intersection = np.maximum(0, width) * np.maximum(0, height)
+    areas = (a[:, 2] - a[:, 0]) * (a[:, 3] - a[:, 1])
+    other_areas = (b[:, 2] - b[:, 0]) * (b[:, 3] - b[:, 1])
     return intersection / np.maximum(1, areas[:, None] + other_areas - intersection)
 
 
 def backward_motion(gray, previous, people, measure_camera=True, scale=0.5):
     """Measure local displacement at five interior points and camera motion on a grid."""
-    offsets = np.array([[.5, .5], [.35, .25], [.65, .25], [.35, .7], [.65, .7]], np.float32)
+    offsets = _MOTION_POINTS
     interior = people[:, None, :2] + (people[:, None, 2:4] - people[:, None, :2]) * offsets
     h, w = gray.shape
     points = interior.reshape(-1, 2) * scale
     if measure_camera:
-        grid = np.stack(np.meshgrid(np.linspace(4, w-5, 14), np.linspace(4, h-5, 8)), axis=-1)
-        points = np.vstack((points, grid.reshape(-1, 2))).astype(np.float32)
+        points = np.vstack((points, _camera_grid(h, w))).astype(np.float32)
     old, status, error = cv2.calcOpticalFlowPyrLK(gray, previous, points, None, winSize=(17, 17), maxLevel=3)
     valid = status.ravel().astype(bool)
     displacement = (1.0 / scale) * (old.reshape(-1, 2) - points)
@@ -46,7 +56,7 @@ def backward_motion(gray, previous, people, measure_camera=True, scale=0.5):
 
 def patch_samples(gray, boxes, scale=0.5):
     """Sample a 7 × 7 grid inside each box in the downscaled image."""
-    axis = np.linspace(.1, .9, 7, dtype=np.float32)
+    axis = _PATCH_AXIS
     size = boxes[:, 2:4] - boxes[:, :2]
     x = scale * (boxes[:, 0, None] + size[:, 0, None] * axis)
     y = scale * (boxes[:, 1, None] + size[:, 1, None] * axis)
@@ -63,7 +73,10 @@ class AerialPersonDetector:
 
     def __init__(self, model_path):
         import openvino as ov
-        self.model = ov.Core().compile_model(model_path, "CPU", {"PERFORMANCE_HINT": "LATENCY"})
+        self._core = ov.Core()
+        self._model_path = model_path
+        self.model = self._core.compile_model(model_path, "CPU", {"PERFORMANCE_HINT": "LATENCY"})
+        self._tile_requests = None
         _, self.height, self.width, _ = self.model.input(0).shape
         self.reset()
 
@@ -84,6 +97,7 @@ class AerialPersonDetector:
         self.tiled = False
         self.tile_pass = 0
         self.detail_center = None
+        self.detail_support = None
 
     def _source_xywh(self, positions, left, top, scale):
         boxes = positions.T * [self.width, self.height, self.width, self.height]
@@ -93,7 +107,18 @@ class AerialPersonDetector:
         boxes[:, :2] -= [left, top]
         return boxes / scale
 
-    def proposals(self, frame, collect_riders=True):
+    @staticmethod
+    def _can_confirm_detail(base_people, crop):
+        x1, y1, x2, y2 = crop
+        intersection = np.minimum(base_people[:, 2:4], (x2, y2)) - np.maximum(base_people[:, :2], (x1, y1))
+        # A detail box stays inside the crop and has height < 60 and width <= .85 * height.
+        # Its IoU cannot exceed this intersection divided by the regular box area.
+        max_intersection = np.clip(intersection, 0, (51, 60)).prod(axis=1)
+        area = np.maximum(1, (base_people[:, 2:4] - base_people[:, :2]).prod(axis=1))
+        # Leave headroom for rounding when crop-relative boxes become source coordinates.
+        return np.any(max_intersection / area >= .419)
+
+    def _prepare_input(self, frame):
         h, w = frame.shape[:2]
         scale = min(self.width / w, self.height / h)
         nw, nh = max(1, round(w * scale)), max(1, round(h * scale))
@@ -102,7 +127,15 @@ class AerialPersonDetector:
                                    left, self.width-nw-left, cv2.BORDER_CONSTANT, value=(114, 114, 114))
         if self.mirror:
             image = cv2.flip(image, 1)
-        output = self.model(image[None], share_inputs=True, share_outputs=True)[0][0]
+        return image[None], (h, w, left, top, scale)
+
+    def proposals(self, frame, collect_riders=True):
+        image, geometry = self._prepare_input(frame)
+        output = self.model(image, share_inputs=True, share_outputs=True)[0][0]
+        return self._decode_proposals(output, geometry, collect_riders)
+
+    def _decode_proposals(self, output, geometry, collect_riders):
+        h, w, left, top, scale = geometry
         candidates = np.maximum.reduce((output[4], output[5], output[7])) >= .055
         scores = output[4:, candidates]
         classes = scores.argmax(axis=0)
@@ -125,6 +158,36 @@ class AerialPersonDetector:
             self.rider_boxes[:, 2:] += self.rider_boxes[:, :2]
         return rows
 
+    def _regular_tile_proposals(self, frame, crops):
+        if self._tile_requests is None:
+            self._tile_requests = ()
+            if self.model.get_property("INFERENCE_NUM_THREADS") >= 6:
+                try:
+                    model = self._core.compile_model(self._model_path, "CPU", {
+                        "PERFORMANCE_HINT": "LATENCY", "NUM_STREAMS": 3, "INFERENCE_NUM_THREADS": 6,
+                    })
+                    self._tile_requests = tuple(model.create_infer_request() for _ in range(3))
+                except (RuntimeError, ValueError):
+                    # The single-request CPU path works on runtimes without multiple streams.
+                    pass
+
+        if not self._tile_requests:
+            return [self.proposals(frame[y:y2, x:x2], collect_riders=False) for x, y, x2, y2 in crops]
+
+        rows = []
+        for start in range(0, len(crops), len(self._tile_requests)):
+            batch = crops[start:start + len(self._tile_requests)]
+            requests = self._tile_requests[:len(batch)]
+            inputs = []
+            for request, (x, y, x2, y2) in zip(requests, batch):
+                image, geometry = self._prepare_input(frame[y:y2, x:x2])
+                inputs.append((image, geometry))
+                request.start_async([image], share_inputs=True)
+            for request, (_, geometry) in zip(requests, inputs):
+                request.wait()
+                rows.append(self._decode_proposals(request.get_output_tensor().data[0], geometry, False))
+        return rows
+
     def _tiled_proposals(self, frame):
         """Run overlapping views with less downsampling than the full frame."""
         h, w = frame.shape[:2]
@@ -136,29 +199,36 @@ class AerialPersonDetector:
                                      & (self.previous[:, 3] - self.previous[:, 1] < 60)]
         if len(small_people):
             centers = (small_people[:, :2] + small_people[:, 2:4]) * .5
-            center = .55 * center + .45 * np.median(centers, axis=0)
+            observed = np.median(centers, axis=0)
+            center += [.15, .45] * (observed - center)
         self.detail_center = center if self.detail_center is None else .65 * self.detail_center + .35 * center
         dw, dh = round(w * .45), round(h * .45)
         dx, dy = (w - dw) // 2, (h - dh) // 2
         crops.append((dx, dy, dx + dw, dy + dh))
-        views = []
-        for x, y, x2, y2 in crops:
-            rows = self.proposals(frame[y:y2, x:x2], collect_riders=False)
+        views = self._regular_tile_proposals(frame, crops)
+        for rows, (x, y, _, _) in zip(views, crops):
             rows[:, :4] += (x, y, x, y)
-            views.append(rows)
         proposals = np.concatenate(views)
         # Periodically inspect a closer view of the active small-person cluster.
         # The extra view supplements the regular views without replacing their boxes.
-        if self.tile_pass % 5 == 1 and len(small_people):
-            dw, dh = round(w * .37), round(h * .37)
+        self.detail_support = None
+        if self.tile_pass % 4 == 1 and len(small_people):
+            dw, dh = round(w * .27), round(h * .27)
             dx = max(0, min(w - dw, round(self.detail_center[0] - dw / 2)))
             dy = max(0, min(h - dh, round(self.detail_center[1] - dh / 2)))
-            detail = self.proposals(frame[dy:dy + dh, dx:dx + dw], collect_riders=False)
-            detail = detail[(detail[:, 5] < 2) & (detail[:, 4] >= .22)]
-            detail[:, :4] += (dx, dy, dx, dy)
-            base_people = proposals[(proposals[:, 5] < 2) & (proposals[:, 4] >= .18)]
-            distinct = ~(box_iou(detail, base_people) >= .35).any(axis=1)
-            proposals = np.concatenate((proposals, detail[distinct]))
+            base_people = proposals[proposals[:, 5] < 2]
+            if self._can_confirm_detail(base_people, (dx, dy, dx + dw, dy + dh)):
+                detail = self.proposals(frame[dy:dy + dh, dx:dx + dw], collect_riders=False)
+                sizes = detail[:, 2:4] - detail[:, :2]
+                detail = detail[(detail[:, 5] < 2) & (detail[:, 4] >= .22)
+                                & (sizes[:, 1] >= 12) & (sizes[:, 1] < 60)
+                                & (sizes[:, 0] <= .85 * sizes[:, 1])]
+                detail[:, :4] += (dx, dy, dx, dy)
+                overlap = box_iou(detail, base_people)
+                confirmed = (overlap >= .42).any(axis=1)
+                self.detail_support = detail[confirmed]
+                strong_base = (overlap[:, base_people[:, 4] >= .24] >= .35).any(axis=1)
+                proposals = np.concatenate((proposals, detail[confirmed & ~strong_base]))
         groups = []
         for is_person in (True, False):
             rows = proposals[(proposals[:, 5] < 2) == is_person]
@@ -255,11 +325,22 @@ class AerialPersonDetector:
             # proposals when another detector pass independently supports them.
             cutoff[small] = .18
         self.accepted = (confidence >= .09) & ((pair_score >= cutoff) | (confidence >= cutoff + .20))
+        if self.tiled and self.detail_support is not None and len(self.detail_support):
+            corroborated = (box_iou(self.previous, self.detail_support) >= .42).any(axis=1)
+            self.accepted |= small & (confidence >= .22) & corroborated
         size = people[:, 2:4] - people[:, :2]
         margin = .015 * size
         # Calibrate the reported extent only. Flow and patch verification
         # continue to sample the original detector box.
         margin[small] = 0 if self.tiled else size[small] * np.array([.221, -.01075], dtype=np.float32)
+        if self.tiled:
+            # A distant upright person can have a convincing but under-wide box.
+            # Leave all boxes that already pass the replay width gate intact.
+            narrow = ((people[:, 2].astype(np.int32) - people[:, 0].astype(np.int32) < 12)
+                      & (size[:, 0] >= 8) & (size[:, 1] >= 24) & (size[:, 0] < .39 * size[:, 1]))
+            supported = (confidence >= .44) | ((confidence >= .18) & (pair_score >= .25))
+            calibrate = small & narrow & supported & self.accepted
+            margin[calibrate, 0] = np.maximum(0, (np.minimum(16, .47 * size[calibrate, 1]) - size[calibrate, 0]) / 2)
         people[:, :2] -= margin
         people[:, 2:4] += margin
         self.adjustment = people[:, :4] - self.previous[:, :4]
@@ -291,12 +372,12 @@ class AerialPersonDetector:
         self.gray = gray
         return self._tracked_rows()
 
-    def detect(self, frame):
+    def detect(self, frame, *, tracking_frame=None):
         flow_scale = min(.5, 960.0 / max(frame.shape[:2]))
-        gray = cv2.cvtColor(
-            cv2.resize(frame, None, fx=flow_scale, fy=flow_scale, interpolation=cv2.INTER_AREA),
-            cv2.COLOR_BGR2GRAY,
+        tracking_image = tracking_frame if tracking_frame is not None else cv2.resize(
+            frame, None, fx=flow_scale, fy=flow_scale, interpolation=cv2.INTER_AREA
         )
+        gray = cv2.cvtColor(tracking_image, cv2.COLOR_BGR2GRAY)
         thumbnail = cv2.resize(gray, (32, 18), interpolation=cv2.INTER_AREA)
         if self.gray is not None and (self.flow_scale != flow_scale or self.gray.shape != gray.shape
                                       or cv2.absdiff(self.thumbnail, thumbnail).mean() > 35):

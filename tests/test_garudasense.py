@@ -285,7 +285,7 @@ def test_detector_failure_and_matched_color_never_generate_identities(tmp_path, 
     writer.write(frame)
     writer.release()
     pipeline = RealVideoCVPipeline(path, weights_path=str(tmp_path / "absent.pt"))
-    def known_box(image):
+    def known_box(image, **_options):
         return [{"cls_id": 0, "bbox": (10, 10, 70, 75), "crop": image[10:75, 10:70]}]
     monkeypatch.setattr(pipeline, "detect_pedestrians", known_box)
     watchlist = {"TRK-01": {"color_profile": {"hue_mean": 0, "sat_mean": 0, "val_mean": 127}}}
@@ -344,7 +344,7 @@ def test_watchlist_hsv_appearance_matching_and_quality_gate(tmp_path):
     writer.release()
 
     pipeline = RealVideoCVPipeline(video_path, weights_path=str(tmp_path / "absent.pt"))
-    pipeline.detect_pedestrians = lambda img: [{
+    pipeline.detect_pedestrians = lambda img, **options: [{
         "cls_id": 0, "cls_name": "person", "conf": 0.91,
         "bbox": (60, 40, 100, 120), "w": 40, "h": 80,
         "laplacian_var": 85.0, "norm_center": (0.5, 0.75),
@@ -388,7 +388,7 @@ def test_crowd_flow_overlay_rendering(tmp_path):
         writer.write(f)
     writer.release()
     pipeline = RealVideoCVPipeline(video_path, weights_path=str(tmp_path / "absent.pt"))
-    pipeline.detect_pedestrians = lambda img: []
+    pipeline.detect_pedestrians = lambda img, **options: []
     pipeline.process_next_frame({}, {}, show_flow_overlay=True)
     out_frame, _, crowd, _ = pipeline.process_next_frame({}, {}, show_flow_overlay=True)
     pipeline.close()
@@ -525,7 +525,7 @@ def test_geofence_breach_dwell_and_trajectory_trails(tmp_path):
 
     pipeline = RealVideoCVPipeline(video_path, weights_path=str(tmp_path / "absent.pt"))
     # Bottom-center footpoint (145, 160) lies inside default RESTRICTED_ZONE_NORM (0.55..0.92, 0.45..0.90)
-    pipeline.detect_pedestrians = lambda img: [{
+    pipeline.detect_pedestrians = lambda img, **options: [{
         "cls_id": 0, "cls_name": "person", "conf": 0.90,
         "bbox": (130, 100, 160, 160), "w": 30, "h": 60,
         "laplacian_var": 75.0, "norm_center": (0.725, 0.80),
@@ -640,7 +640,7 @@ def test_vision_modes_clahe_thermal_and_mean_luma(tmp_path):
     writer.release()
 
     pipeline = RealVideoCVPipeline(video_path, weights_path=str(tmp_path / "absent.pt"))
-    pipeline.detect_pedestrians = lambda img: []
+    pipeline.detect_pedestrians = lambda img, **options: []
     _, _, crowd, _ = pipeline.process_next_frame({}, {}, vision_mode="low_light_clahe", show_flow_overlay=False)
     pipeline.close()
     assert crowd["mean_luma"] < 75.0
@@ -1590,5 +1590,218 @@ def test_lifespan_shutdown_sqlite_wal_and_upload_cleanup(tmp_path, monkeypatch):
     assert gateway.cv_pipeline.cap is not None and gateway.cv_pipeline.cap.isOpened()
 
 
+def test_hitl_alert_state_machine_transitions_and_audit_trail(tmp_path, monkeypatch):
+    from backend import app as gateway
+    from backend.db import GarudaSenseDB
+    from backend.routers import missions as missions_mod
+
+    isolated_db = GarudaSenseDB(db_path=str(tmp_path / "hitl_fsm.db"))
+    isolated_db.save_mission({"mission_id": "M-HYD-2026-01", "status": "REPLAY", "created_at": "2026-11-29T00:00:00+00:00"})
+    monkeypatch.setattr(missions_mod, "db", isolated_db)
+
+    login_res = client.post("/api/v1/auth/login", json={"username": "operator", "password": "operator123"})
+    token = login_res.json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+
+    gateway.hitl_alerts["M-HYD-2026-01"] = [
+        {
+            "alert_id": "ALRT-FSM-1",
+            "mission_id": "M-HYD-2026-01",
+            "target_id": "TRK-101",
+            "type": "GEOFENCE_INTRUSION",
+            "title": "Perimeter Breach",
+            "modality": "Geofence",
+            "confidence": 0.91,
+            "status": "PENDING_REVIEW",
+            "timestamp_utc": "2026-11-29T00:00:00+00:00",
+            "location": "Sector 4",
+        },
+        {
+            "alert_id": "ALRT-FSM-2",
+            "mission_id": "M-HYD-2026-01",
+            "target_id": "TRK-102",
+            "type": "WATCHLIST_MATCH",
+            "title": "False Positive Match",
+            "modality": "HSV Torso Re-ID",
+            "confidence": 0.72,
+            "status": "PENDING_REVIEW",
+            "timestamp_utc": "2026-11-29T00:00:01+00:00",
+            "location": "Gate 2",
+        },
+    ]
+
+    # Illegal direct dispatch before officer confirmation -> 409 Conflict
+    pre_disp = client.post("/api/v1/alerts/ALRT-FSM-1/dispatch_cap")
+    assert pre_disp.status_code == 409
+
+    # Valid: PENDING_REVIEW -> OFFICER_CONFIRMED
+    conf = client.post(
+        "/api/v1/missions/M-HYD-2026-01/alerts/ALRT-FSM-1/action",
+        json={"action": "CONFIRM", "officer_notes": "Confirmed perimeter breach"},
+        headers=headers,
+    )
+    assert conf.status_code == 200
+    assert conf.json()["alert"]["status"] == "OFFICER_CONFIRMED"
+
+    # Illegal: dismissing an already-confirmed alert -> 409 Conflict
+    bad_dismiss_conf = client.post(
+        "/api/v1/missions/M-HYD-2026-01/alerts/ALRT-FSM-1/action",
+        json={"action": "DISMISS", "officer_notes": "Cannot dismiss"},
+        headers=headers,
+    )
+    assert bad_dismiss_conf.status_code == 409
+
+    # Valid: OFFICER_CONFIRMED -> DISPATCHED_DIAL112 (and idempotent on repeat)
+    disp1 = client.post("/api/v1/alerts/ALRT-FSM-1/dispatch_cap")
+    assert disp1.status_code == 200
+    assert gateway.hitl_alerts["M-HYD-2026-01"][0]["status"] == "DISPATCHED_DIAL112"
+    disp2 = client.post("/api/v1/alerts/ALRT-FSM-1/dispatch_cap")
+    assert disp2.status_code == 200
+    assert disp2.json()["cap_json"]["identifier"] == disp1.json()["cap_json"]["identifier"]
+
+    # Illegal: dismissing an already-dispatched alert -> 409 Conflict
+    bad_dismiss_disp = client.post(
+        "/api/v1/missions/M-HYD-2026-01/alerts/ALRT-FSM-1/action",
+        json={"action": "DISMISS", "officer_notes": "Too late"},
+        headers=headers,
+    )
+    assert bad_dismiss_disp.status_code == 409
+
+    # Valid: PENDING_REVIEW -> OFFICER_DISMISSED
+    dis = client.post(
+        "/api/v1/missions/M-HYD-2026-01/alerts/ALRT-FSM-2/action",
+        json={"action": "DISMISS", "officer_notes": "Cleared"},
+        headers=headers,
+    )
+    assert dis.status_code == 200
+    assert dis.json()["alert"]["status"] == "OFFICER_DISMISSED"
+
+    # Illegal: confirming or dispatching an OFFICER_DISMISSED alert -> 409 Conflict
+    bad_reconfirm = client.post(
+        "/api/v1/missions/M-HYD-2026-01/alerts/ALRT-FSM-2/action",
+        json={"action": "CONFIRM", "officer_notes": "Re-open"},
+        headers=headers,
+    )
+    assert bad_reconfirm.status_code == 409
+    bad_disp_dismissed = client.post("/api/v1/alerts/ALRT-FSM-2/dispatch_cap")
+    assert bad_disp_dismissed.status_code == 409
+
+    # Audit log must record the exact non-duplicated transition sequence with required columns
+    rows = list(reversed(isolated_db.load_hitl_audit_log("M-HYD-2026-01")))
+    assert [(r["alert_id"], r["prev_status"], r["new_status"]) for r in rows] == [
+        ("ALRT-FSM-1", "PENDING_REVIEW", "OFFICER_CONFIRMED"),
+        ("ALRT-FSM-1", "OFFICER_CONFIRMED", "DISPATCHED_DIAL112"),
+        ("ALRT-FSM-2", "PENDING_REVIEW", "OFFICER_DISMISSED"),
+    ]
+    for r in rows:
+        assert r["actor"]
+        assert r["timestamp_utc"]
+
+    # AAR PDF renders without error using the SQLite audit sequence
+    aar_res = client.get("/api/v1/missions/M-HYD-2026-01/aar.pdf")
+    assert aar_res.status_code == 200
+    assert aar_res.content.startswith(b"%PDF")
+    client.post("/api/v1/demo/reset")
 
 
+def test_request_correlation_id_and_global_500_handler(monkeypatch):
+    from pathlib import Path
+    from backend import app as gateway
+
+    # 1. Auto-generated X-Request-ID on /healthz + structured access log
+    hz = client.get("/healthz")
+    assert hz.status_code == 200
+    generated_id = hz.headers.get("X-Request-ID")
+    assert generated_id and generated_id.startswith("req-")
+
+    # 2. Valid incoming X-Request-ID is echoed back cleanly, invalid CRLF/junk is replaced
+    echoed = client.get("/healthz", headers={"X-Request-ID": "tgiccc-probe-42"})
+    assert echoed.status_code == 200
+    assert echoed.headers.get("X-Request-ID") == "tgiccc-probe-42"
+
+    invalid = client.get("/healthz", headers={"X-Request-ID": "../bad$id!"})
+    assert invalid.status_code == 200
+    assert invalid.headers.get("X-Request-ID") != "../bad$id!"
+    assert invalid.headers.get("X-Request-ID", "").startswith("req-")
+
+    # 3. Unhandled exception returns sanitized JSON 500 with request_id (no raw traceback leaked)
+    def _boom():
+        raise RuntimeError("Simulated internal subsystem failure")
+
+    monkeypatch.setattr(gateway.db, "get_health_details", _boom)
+    with TestClient(gateway.app, raise_server_exceptions=False) as err_client:
+        res_500 = err_client.get("/api/v1/system/metrics", headers={"X-Request-ID": "sre-err-99"})
+    assert res_500.status_code == 500
+    body = res_500.json()
+    assert body["error"] == "INTERNAL_ERROR"
+    assert body["request_id"] == "sre-err-99"
+    assert body["detail"] == "Unexpected server error"
+    assert "Traceback" not in res_500.text
+    assert "Simulated internal subsystem failure" not in res_500.text
+
+    # 4. Verify structured correlation fields & traceback logged in active garudasense.log
+    from backend import state as state_mod
+
+    for h in gateway.audit_logger.handlers:
+        h.flush()
+    log_text = (Path(state_mod.LOGS_DIR) / "garudasense.log").read_text(encoding="utf-8")
+    assert "request_id=tgiccc-probe-42" in log_text
+    assert "path=/healthz" in log_text
+    assert "status_code=200" in log_text
+    assert "duration_ms=" in log_text
+    assert "UNHANDLED_ERROR request_id=sre-err-99" in log_text
+    client.post("/api/v1/demo/reset")
+
+
+
+
+
+
+def test_openapi_schema_metadata_tags_and_static_export():
+    """Verify OpenAPI metadata, strict 5-tag grouping, route summaries, and docs/openapi.json sync."""
+    from pathlib import Path
+
+    resp = client.get("/openapi.json")
+    assert resp.status_code == 200
+    spec = resp.json()
+
+    info = spec.get("info", {})
+    assert "GarudaSense" in info.get("title", "")
+    assert info.get("version")
+    assert info.get("summary")
+    desc = info.get("description", "")
+    assert "JWT" in desc
+    assert "BSA-2023" in desc
+    assert "CAP v1.2" in desc
+
+    allowed_tags = {
+        "Auth",
+        "Missions & HITL",
+        "Forensics & BSA-63",
+        "Media & Edge CV",
+        "System Health",
+    }
+    declared_tags = {t["name"] for t in spec.get("tags", [])}
+    assert declared_tags == allowed_tags
+
+    http_methods = {"get", "post", "put", "patch", "delete", "options", "head"}
+    op_count = 0
+    for path, methods in spec.get("paths", {}).items():
+        for method, operation in methods.items():
+            if method.lower() not in http_methods:
+                continue
+            op_count += 1
+            op_tags = operation.get("tags") or []
+            assert len(op_tags) == 1, f"Route {method.upper()} {path} has invalid tags: {op_tags}"
+            assert op_tags[0] in allowed_tags, f"Route {method.upper()} {path} uses disallowed tag: {op_tags[0]}"
+            op_summary = (operation.get("summary") or "").strip()
+            assert op_summary and "\n" not in op_summary, (
+                f"Route {method.upper()} {path} missing concise 1-line summary"
+            )
+
+    assert op_count >= 30
+
+    static_spec_path = Path(__file__).resolve().parent.parent / "docs" / "openapi.json"
+    assert static_spec_path.is_file()
+    static_spec = json.loads(static_spec_path.read_text(encoding="utf-8"))
+    assert static_spec == spec

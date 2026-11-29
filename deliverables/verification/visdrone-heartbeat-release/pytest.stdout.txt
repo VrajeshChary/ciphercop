@@ -1,0 +1,81 @@
+============================= test session starts =============================
+platform win32 -- Python 3.13.11, pytest-9.2.0, pluggy-1.6.0 -- C:\Program Files\Python313\python.exe
+cachedir: .pytest_cache
+rootdir: D:\Hacksmiths United\CipherCop
+plugins: anyio-4.14.2, langsmith-0.11.0, asyncio-1.4.0
+asyncio: mode=Mode.STRICT, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+collecting ... collected 62 items
+
+tests/test_aerial_cpu.py::test_aerial_thresholds_and_cpu_fallback PASSED [  1%]
+tests/test_aerial_support.py::test_weak_boxes_need_consecutive_evidence_and_cannot_be_replayed PASSED [  3%]
+tests/test_aerial_support.py::test_support_is_one_to_one_and_vehicles_do_not_confirm_people PASSED [  4%]
+tests/test_aerial_support.py::test_strong_boxes_pass_immediately_without_changing_geometry_or_confidence PASSED [  6%]
+tests/test_evidence_upload.py::test_uploaded_bytes_are_verified_independently_of_stored_copy PASSED [  8%]
+tests/test_evidence_upload.py::test_seal_survives_restart_and_duplicate_is_rejected PASSED [  9%]
+tests/test_garudasense.py::test_healthz_endpoint PASSED                  [ 11%]
+tests/test_garudasense.py::test_auth_login PASSED                        [ 12%]
+tests/test_garudasense.py::test_replay_missing_calibration_and_invalid_video PASSED [ 14%]
+tests/test_garudasense.py::test_quality_gate_suppression_steep_pitch PASSED [ 16%]
+tests/test_garudasense.py::test_quality_gate_suppression_small_crop PASSED [ 17%]
+tests/test_garudasense.py::test_quality_gate_suppression_motion_blur PASSED [ 19%]
+tests/test_garudasense.py::test_quality_gate_pass PASSED                 [ 20%]
+tests/test_garudasense.py::test_quality_gate_no_crop PASSED              [ 22%]
+tests/test_garudasense.py::test_homography_gis_projection PASSED         [ 24%]
+tests/test_garudasense.py::test_crowd_turbulence_analysis PASSED         [ 25%]
+tests/test_garudasense.py::test_privacy_bystander_blurring PASSED        [ 27%]
+tests/test_garudasense.py::test_forensic_vault_merkle_and_real_tamper_detection PASSED [ 29%]
+tests/test_garudasense.py::test_bsa63_pdf_generation PASSED              [ 30%]
+tests/test_garudasense.py::test_real_file_upload_tamper_verification_api PASSED [ 32%]
+tests/test_garudasense.py::test_cv_pipeline_real_frame_detection PASSED  [ 33%]
+tests/test_garudasense.py::test_detector_failure_and_matched_color_never_generate_identities PASSED [ 35%]
+tests/test_garudasense.py::test_watchlist_hsv_appearance_matching_and_quality_gate PASSED [ 37%]
+tests/test_garudasense.py::test_crowd_flow_overlay_rendering PASSED      [ 38%]
+tests/test_garudasense.py::test_evidence_seal_download_clip_and_multipart_tamper_audit PASSED [ 40%]
+tests/test_garudasense.py::test_cap_v12_dispatch_and_unconfirmed_guard PASSED [ 41%]
+tests/test_garudasense.py::test_geofence_breach_dwell_and_trajectory_trails PASSED [ 43%]
+tests/test_garudasense.py::test_cross_drone_reid_handover_and_demo_reset PASSED [ 45%]
+tests/test_garudasense.py::test_cap_v12_nearest_unit_haversine_assignment PASSED [ 46%]
+tests/test_garudasense.py::test_vision_modes_clahe_thermal_and_mean_luma PASSED [ 48%]
+tests/test_garudasense.py::test_predictive_crush_countdown_calculation PASSED [ 50%]
+tests/test_garudasense.py::test_mission_aar_pdf_endpoint PASSED          [ 51%]
+tests/test_garudasense.py::test_gps_spoof_kinematic_guard PASSED         [ 53%]
+tests/test_garudasense.py::test_alert_deduplication_10s_window PASSED    [ 54%]
+tests/test_garudasense.py::test_dpdp_purge_unsealed_preserves_sealed PASSED [ 56%]
+tests/test_garudasense.py::test_sqlite_persistence_and_consistent_error_schema PASSED [ 58%]
+tests/test_garudasense.py::test_vault_sqlite_persistence_across_reinitialization PASSED [ 59%]
+tests/test_garudasense.py::test_invalid_and_malformed_inputs PASSED      [ 61%]
+tests/test_garudasense.py::test_concurrent_websocket_clients PASSED      [ 62%]
+tests/test_garudasense.py::test_healthz_and_system_metrics_observability PASSED [ 64%]
+tests/test_garudasense.py::test_security_path_traversal_and_id_sanitization PASSED [ 66%]
+tests/test_garudasense.py::test_security_magic_bytes_and_oversized_upload_rejection PASSED [ 67%]
+tests/test_garudasense.py::test_security_unauthorized_token_and_rate_limiting PASSED [ 69%]
+tests/test_garudasense.py::test_live_source_unreachable_rtsp_returns_503_and_reverts PASSED [ 70%]
+tests/test_garudasense.py::test_corrupt_jpeg_watchlist_upload_returns_422 PASSED [ 72%]
+tests/test_garudasense.py::test_cap_v12_maoc_agencies_and_red_crush_auto_recommend PASSED [ 74%]
+tests/test_garudasense.py::test_telemetry_preserves_yaw_and_truth_in_ai_labels PASSED [ 75%]
+tests/test_garudasense.py::test_security_headers_cache_and_download_dispositions PASSED [ 77%]
+tests/test_garudasense.py::test_empty_buffer_seal_returns_409 PASSED     [ 79%]
+tests/test_garudasense.py::test_idempotent_cap_v12_dispatch PASSED       [ 80%]
+tests/test_garudasense.py::test_strict_input_sanitization_and_nan_rejection PASSED [ 82%]
+tests/test_garudasense.py::test_cap_v12_xml_escaping_and_forensic_pdf_layout PASSED [ 83%]
+tests/test_garudasense.py::test_lifespan_shutdown_sqlite_wal_and_upload_cleanup PASSED [ 85%]
+tests/test_motion_supported_people.py::test_motion_aligns_people_across_frames_without_replaying_missing_boxes PASSED [ 87%]
+tests/test_motion_supported_people.py::test_reset_clears_motion_and_vehicles_cannot_confirm_people PASSED [ 88%]
+tests/test_motion_supported_people.py::test_small_box_calibration_leaves_image_evidence_and_large_boxes_intact PASSED [ 90%]
+tests/test_motion_supported_people.py::test_between_detector_passes_requires_current_pixels_and_refreshes_after_two_frames PASSED [ 91%]
+tests/test_motion_supported_people.py::test_tiled_refresh_retains_current_evidence_only_outside_the_scanned_region PASSED [ 93%]
+tests/test_motion_supported_people.py::test_cached_mask_kernels_match_the_previous_privacy_blur PASSED [ 95%]
+tests/test_motion_supported_people.py::test_live_labels_clamp_and_separate_pills_at_frame_edges PASSED [ 96%]
+tests/test_motion_supported_people.py::test_live_label_pill_blends_dark_backing_on_bright_and_dark_frames PASSED [ 98%]
+tests/test_visdrone_scoring.py::test_duplicate_is_false_positive_and_ignore_region_is_excluded PASSED [100%]
+
+============================== warnings summary ===============================
+C:\Users\vraje\AppData\Roaming\Python\Python313\site-packages\anyio\pytest_plugin.py:14
+  C:\Users\vraje\AppData\Roaming\Python\Python313\site-packages\anyio\pytest_plugin.py:14: PytestRemovedIn10Warning: _pytest.python.CallSpec2 has been renamed to CallSpec.
+  The CallSpec2 alias will be removed in pytest 10.
+  Update imports to use CallSpec instead.
+  See https://docs.pytest.org/en/stable/deprecations.html#callspec2-renamed
+    from _pytest.python import CallSpec2
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+======================= 62 passed, 1 warning in 56.77s ========================

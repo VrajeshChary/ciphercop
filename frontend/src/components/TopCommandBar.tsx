@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { extractApiError, errorMessage } from '../utils/apiError';
 import {
   Shield,
@@ -12,8 +12,16 @@ import {
   Video,
   Upload,
   Layers,
-  Activity
+  Activity,
+  Volume2,
+  VolumeX,
+  X
 } from 'lucide-react';
+import benchmark from '../data/replayBenchmark.json';
+import { CopyButton } from './CopyButton';
+import { FileDropzone } from './FileDropzone';
+import { validateUploadFile } from '../utils/fileValidation';
+import { useArmedConfirm } from '../utils/useArmedConfirm';
 
 interface MediaSource {
   filename: string;
@@ -43,6 +51,8 @@ interface Props {
   onVisionModeChange?: (mode: 'rgb' | 'low_light_clahe' | 'thermal_lut') => void;
   lowLight?: boolean;
   gpsAnomaly?: boolean;
+  soundEnabled?: boolean;
+  onToggleSound?: () => void;
 }
 
 export const TopCommandBar: React.FC<Props> = ({
@@ -65,7 +75,9 @@ export const TopCommandBar: React.FC<Props> = ({
   onGeofenceChange,
   onVisionModeChange,
   lowLight,
-  gpsAnomaly
+  gpsAnomaly,
+  soundEnabled = false,
+  onToggleSound
 }) => {
   const [sources, setSources] = useState<MediaSource[]>([]);
   const [activeSource, setActiveSource] = useState<string>('');
@@ -80,7 +92,11 @@ export const TopCommandBar: React.FC<Props> = ({
   const [visionMode, setVisionMode] = useState<'rgb' | 'low_light_clahe' | 'thermal_lut'>('rgb');
   const [showMetricsModal, setShowMetricsModal] = useState(false);
   const [showShortcutLegend, setShowShortcutLegend] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [showUploadModal, setShowUploadModal] = useState(false);
+  const [pendingVideoFile, setPendingVideoFile] = useState<File | null>(null);
+  const [showRtspModal, setShowRtspModal] = useState(false);
+  const [rtspUrlInput, setRtspUrlInput] = useState('rtsp://127.0.0.1:8554/live');
+  const { armed: isResetArmed, disarm: disarmReset, handleStep: stepResetConfirm } = useArmedConfirm(3000);
 
   const handleToggleFlowOverlay = useCallback(async () => {
     if (isTogglingFlow) return;
@@ -188,10 +204,12 @@ export const TopCommandBar: React.FC<Props> = ({
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (showMetricsModal || showShortcutLegend) {
+        if (showMetricsModal || showShortcutLegend || showUploadModal || showRtspModal) {
           e.preventDefault();
           setShowMetricsModal(false);
           setShowShortcutLegend(false);
+          if (!isUploading) setShowUploadModal(false);
+          if (!isSwitchingSource) setShowRtspModal(false);
         }
         return;
       }
@@ -225,6 +243,7 @@ export const TopCommandBar: React.FC<Props> = ({
         handleVisionModeChange(next);
       } else if (key === 'r') {
         if (!isResetting) {
+          disarmReset();
           setSourceError('');
           setGeofenceEnabled(false);
           onGeofenceChange?.(false);
@@ -243,6 +262,11 @@ export const TopCommandBar: React.FC<Props> = ({
     isTogglingLowBw,
     showMetricsModal,
     showShortcutLegend,
+    showUploadModal,
+    showRtspModal,
+    isUploading,
+    isSwitchingSource,
+    disarmReset,
     onToggleLowBw,
     onResetDemo,
     onGeofenceChange,
@@ -289,9 +313,7 @@ export const TopCommandBar: React.FC<Props> = ({
       return;
     }
     if (filename === '__LIVE_RTSP__') {
-      const url = window.prompt('Enter RTSP stream URL (e.g. rtsp://192.168.1.50:8554/drone):', 'rtsp://127.0.0.1:8554/live');
-      if (!url || !url.trim()) return;
-      await handleSelectLiveSource(url.trim());
+      setShowRtspModal(true);
       return;
     }
     setSourceError('');
@@ -317,20 +339,26 @@ export const TopCommandBar: React.FC<Props> = ({
     }
   };
 
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file || isUploading) return;
+  const handleVideoUploadSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pendingVideoFile || isUploading) return;
+    const validationErr = validateUploadFile(pendingVideoFile, 'video');
+    if (validationErr) {
+      setSourceError('Invalid video');
+      onNotify?.('error', validationErr);
+      return;
+    }
     setSourceError('');
     setIsUploading(true);
     try {
       const fd = new FormData();
-      fd.append('file', file);
+      fd.append('file', pendingVideoFile);
       const res = await fetch('/api/v1/media/upload', {
         method: 'POST',
         body: fd
       });
       if (res.ok) {
-        let uploadedName = file.name;
+        let uploadedName = pendingVideoFile.name;
         try {
           const data = await res.json();
           if (data?.filename) uploadedName = String(data.filename);
@@ -340,6 +368,8 @@ export const TopCommandBar: React.FC<Props> = ({
         await fetchSources();
         onSourceChanged?.();
         onNotify?.('success', `Uploaded ${uploadedName}`);
+        setPendingVideoFile(null);
+        setShowUploadModal(false);
       } else {
         throw new Error(await extractApiError(null, res, 'Video upload failed.'));
       }
@@ -349,7 +379,6 @@ export const TopCommandBar: React.FC<Props> = ({
       onNotify?.('error', msg);
     } finally {
       setIsUploading(false);
-      if (fileInputRef.current) fileInputRef.current.value = '';
     }
   };
 
@@ -368,9 +397,10 @@ export const TopCommandBar: React.FC<Props> = ({
                 <span className="font-semibold text-slate-900 text-xs tracking-tight whitespace-nowrap">GarudaSense</span>
                 <span
                   title={missionId}
-                  className="hidden xl:inline-block max-w-[108px] truncate px-1.5 py-0.5 rounded text-[10px] font-mono tabular-nums font-medium bg-blue-50 text-blue-700 border border-blue-200"
+                  className="hidden xl:inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-mono tabular-nums font-medium bg-blue-50 text-blue-700 border border-blue-200"
                 >
-                  {missionId}
+                  <span className="max-w-[104px] truncate">{missionId}</span>
+                  <CopyButton value={missionId} label="Mission ID" className="!border-blue-200" />
                 </span>
               </div>
             </div>
@@ -402,19 +432,13 @@ export const TopCommandBar: React.FC<Props> = ({
               <option value="__LIVE_WEBCAM__">Live Cam / RTSP (Webcam 0)</option>
               <option value="__LIVE_RTSP__">Live RTSP Stream URL...</option>
             </select>
-            <input
-              type="file"
-              ref={fileInputRef}
-              onChange={handleFileUpload}
-              accept="video/*"
-              className="hidden"
-            />
             <button
-              onClick={() => fileInputRef.current?.click()}
+              type="button"
+              onClick={() => setShowUploadModal(true)}
               disabled={isUploading || isSwitchingSource}
               aria-busy={isUploading}
-              className="ml-0.5 text-blue-600 hover:text-blue-800 text-[11px] font-medium flex items-center gap-1 shrink-0 disabled:opacity-50"
-              title="Upload MP4/AVI video from disk"
+              className="ml-0.5 text-blue-600 hover:text-blue-800 text-[11px] font-medium flex items-center gap-1 shrink-0 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 rounded px-1"
+              title="Upload MP4, AVI, or MOV video from disk"
             >
               {isUploading ? <Loader2 className="w-3 h-3 animate-spin" /> : <Upload className="w-3 h-3" />}
               <span>{isUploading ? 'Uploading...' : 'Upload'}</span>
@@ -434,6 +458,7 @@ export const TopCommandBar: React.FC<Props> = ({
           <button
             onClick={handleToggleFlowOverlay}
             disabled={isTogglingFlow}
+            aria-pressed={flowOverlayEnabled}
             aria-busy={isTogglingFlow}
             className={`flex items-center gap-1 px-1.5 py-1 rounded-md border text-[11px] font-medium transition-colors disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
               flowOverlayEnabled
@@ -449,6 +474,7 @@ export const TopCommandBar: React.FC<Props> = ({
           <button
             onClick={handleToggleGeofence}
             disabled={isTogglingGeofence}
+            aria-pressed={geofenceEnabled}
             aria-busy={isTogglingGeofence}
             className={`flex items-center gap-1 px-1.5 py-1 rounded-md border text-[11px] font-medium transition-colors disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
               geofenceEnabled
@@ -529,20 +555,55 @@ export const TopCommandBar: React.FC<Props> = ({
 
           {onResetDemo && (
             <button
+              type="button"
               onClick={() => {
                 if (isResetting) return;
-                setSourceError('');
-                setGeofenceEnabled(false);
-                onGeofenceChange?.(false);
-                onResetDemo();
+                void stepResetConfirm(() => {
+                  setSourceError('');
+                  setGeofenceEnabled(false);
+                  onGeofenceChange?.(false);
+                  onResetDemo();
+                });
               }}
               disabled={isResetting}
               aria-busy={isResetting}
-              className="px-1.5 py-1 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-[11px] font-medium transition-colors disabled:opacity-50 flex items-center gap-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
-              title="1-Click Demo Reset (Shortcut: R)"
+              className={`px-1.5 py-1 rounded-md border text-[11px] font-medium transition-colors disabled:opacity-50 flex items-center gap-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+                isResetArmed
+                  ? 'border-amber-400 bg-amber-50 hover:bg-amber-100 text-amber-900 font-semibold'
+                  : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700'
+              }`}
+              title={
+                isResetArmed
+                  ? 'Click again within 3s to confirm demo reset'
+                  : 'Reset Demo (2-click confirm · Keyboard R: instant reset)'
+              }
             >
               {isResetting && <Loader2 className="w-3 h-3 animate-spin shrink-0" />}
-              <span>{isResetting ? 'Resetting...' : 'Reset (R)'}</span>
+              <span>
+                {isResetting ? 'Resetting...' : isResetArmed ? 'Confirm Reset?' : 'Reset (R)'}
+              </span>
+            </button>
+          )}
+
+          {onToggleSound && (
+            <button
+              type="button"
+              onClick={onToggleSound}
+              aria-pressed={soundEnabled}
+              aria-label={soundEnabled ? 'Mute tactical alert chimes' : 'Enable tactical alert chimes'}
+              title={soundEnabled ? 'Audio Cues: ON (Click to mute)' : 'Audio Cues: MUTED (Click to enable)'}
+              className={`flex items-center gap-1 px-1.5 py-1 rounded-md border text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+                soundEnabled
+                  ? 'bg-emerald-50 text-emerald-700 border-emerald-300 hover:bg-emerald-100'
+                  : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+              }`}
+            >
+              {soundEnabled ? (
+                <Volume2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+              ) : (
+                <VolumeX className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+              )}
+              <span className="hidden 2xl:inline">{soundEnabled ? 'Audio On' : 'Muted'}</span>
             </button>
           )}
 
@@ -563,7 +624,7 @@ export const TopCommandBar: React.FC<Props> = ({
                   <div><kbd className="font-mono font-semibold">G</kbd> — Geofence ({geofenceEnabled ? 'On' : 'Off'})</div>
                   <div><kbd className="font-mono font-semibold">L</kbd> — 4G Low-BW Mode</div>
                   <div><kbd className="font-mono font-semibold">V</kbd> — Cycle Vision Mode</div>
-                  <div><kbd className="font-mono font-semibold">R</kbd> — 1-Click Reset Demo</div>
+                  <div><kbd className="font-mono font-semibold">R</kbd> — Instant Reset Demo (Toolbar: 3s confirm)</div>
                   <div><kbd className="font-mono font-semibold">M</kbd> — Metrics Modal</div>
                   <div><kbd className="font-mono font-semibold">?</kbd> — Toggle Shortcuts Legend</div>
                   <div><kbd className="font-mono font-semibold">Esc</kbd> — Close Open Modal / Menu</div>
@@ -643,9 +704,141 @@ export const TopCommandBar: React.FC<Props> = ({
       </div>
 
       {/* Live Benchmarks & Bandwidth Savings Modal */}
+      {showRtspModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Connect Live RTSP Drone Stream"
+          className="fixed inset-0 bg-slate-900/50 backdrop-blur-[1px] z-50 flex items-center justify-center p-4"
+        >
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const trimmed = rtspUrlInput.trim();
+              if (!trimmed || isSwitchingSource) return;
+              setShowRtspModal(false);
+              await handleSelectLiveSource(trimmed);
+            }}
+            className="bg-white border border-slate-200 rounded-lg shadow-xl max-w-md w-full p-5 space-y-4 text-xs"
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-2">
+                <Video className="w-4 h-4 text-blue-600" />
+                <h3 className="text-sm font-bold text-slate-900">Connect Live RTSP Stream</h3>
+              </div>
+              <button
+                type="button"
+                disabled={isSwitchingSource}
+                onClick={() => setShowRtspModal(false)}
+                aria-label="Close RTSP dialog"
+                className="p-1 rounded text-slate-500 hover:text-slate-900 hover:bg-slate-100 disabled:opacity-50"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-1.5">
+              <label htmlFor="rtsp-url-input" className="block font-medium text-slate-700">
+                RTSP Stream URL
+              </label>
+              <input
+                id="rtsp-url-input"
+                type="text"
+                required
+                value={rtspUrlInput}
+                onChange={(e) => setRtspUrlInput(e.target.value)}
+                placeholder="rtsp://192.168.1.50:8554/drone"
+                className="w-full px-3 py-2 rounded-md border border-slate-300 text-slate-900 font-mono text-xs focus:outline-none focus:border-blue-600"
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                disabled={isSwitchingSource}
+                onClick={() => setShowRtspModal(false)}
+                className="px-3.5 py-1.5 rounded-md border border-slate-300 text-slate-700 hover:bg-slate-50 font-medium disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={!rtspUrlInput.trim() || isSwitchingSource}
+                aria-busy={isSwitchingSource}
+                className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-md bg-blue-600 hover:bg-blue-700 text-white font-semibold shadow-xs transition-colors disabled:opacity-40"
+              >
+                {isSwitchingSource && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>Connect Stream</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {showUploadModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Upload Custom Aerial Video"
+          className="fixed inset-0 bg-slate-900/50 backdrop-blur-[1px] z-50 flex items-center justify-center p-4"
+        >
+          <form
+            onSubmit={handleVideoUploadSubmit}
+            className="bg-white border border-slate-200 rounded-lg shadow-xl max-w-md w-full p-5 space-y-4 text-xs"
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-2">
+                <Upload className="w-4 h-4 text-blue-600" />
+                <h3 className="text-sm font-bold text-slate-900">Upload Aerial Video Feed</h3>
+              </div>
+              <button
+                type="button"
+                disabled={isUploading}
+                onClick={() => setShowUploadModal(false)}
+                aria-label="Close upload dialog"
+                className="p-1 rounded text-slate-500 hover:text-slate-900 hover:bg-slate-100 disabled:opacity-50"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <FileDropzone
+              kind="video"
+              accept=".mp4,.avi,.mov,video/mp4,video/x-msvideo,video/quicktime"
+              file={pendingVideoFile}
+              onFileSelect={setPendingVideoFile}
+              onValidationError={(msg) => onNotify?.('error', msg)}
+              label="Drag & drop MP4, AVI, or MOV video, or click to browse"
+              hint=".mp4, .avi, .mov · Max 200 MB (> 0 bytes)"
+              disabled={isUploading}
+            />
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                disabled={isUploading}
+                onClick={() => setShowUploadModal(false)}
+                className="px-3.5 py-1.5 rounded-md border border-slate-300 text-slate-700 hover:bg-slate-50 font-medium disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={!pendingVideoFile || isUploading}
+                aria-busy={isUploading}
+                className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-md bg-blue-600 hover:bg-blue-700 text-white font-semibold shadow-xs transition-colors disabled:opacity-40"
+              >
+                {isUploading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>{isUploading ? 'Uploading & Activating...' : 'Upload & Activate Feed'}</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
       {showMetricsModal && (
         <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="GarudaSense Live Bandwidth and VisDrone Benchmark Metrics">
-          <div className="bg-white border border-slate-200 rounded-lg shadow-xl max-w-2xl w-full p-5 text-xs text-slate-800 space-y-4">
+          <div className="bg-white border border-slate-200 rounded-lg shadow-xl max-w-2xl w-full max-h-[90vh] overflow-y-auto p-5 text-xs text-slate-800 space-y-4">
             <div className="flex items-center justify-between border-b border-slate-200 pb-2.5">
               <div className="flex items-center gap-2 font-semibold text-sm text-slate-900">
                 <Activity className="w-4 h-4 text-blue-600" />
@@ -670,32 +863,20 @@ export const TopCommandBar: React.FC<Props> = ({
                 </div>
               </div>
               <div className="p-3 rounded border border-slate-200 bg-slate-50">
-                <div className="text-[11px] text-slate-500">4G Low-BW Baseline</div>
-                <div className="text-base font-semibold font-mono tabular-nums text-amber-700 mt-0.5">
-                  ~6.0 kB/s
-                </div>
-                <div className="text-[11px] text-slate-500 mt-0.5 font-mono tabular-nums">
-                  {bandwidthKbps !== null && !lowBwMode && bandwidthKbps > 6.0
-                    ? `${(((bandwidthKbps - 6.0) / bandwidthKbps) * 100).toFixed(1)}% bandwidth saved in Low-BW`
-                    : lowBwMode
-                    ? 'Active (~95% saved vs HD JPEG)'
-                    : 'Measured live over WebSocket'}
+                <div className="text-[11px] text-slate-500">Received video</div>
+                <div className="text-base font-semibold font-mono tabular-nums text-slate-900 mt-0.5">
+                  {fps !== null ? `${fps.toFixed(1)} FPS` : '—'}
                 </div>
               </div>
               <div className="p-3 rounded border border-slate-200 bg-slate-50">
-                <div className="text-[11px] text-slate-500">Automated Verification</div>
-                <div className="text-base font-semibold font-mono tabular-nums text-emerald-700 mt-0.5">
-                  60 Pytest Passing
-                </div>
-                <div className="text-[11px] text-slate-500 mt-0.5">
-                  10/10 Full-Stack &amp; Replay Verified
-                </div>
+                <div className="text-[11px] text-slate-500">Buffered frames</div>
+                <div className="text-base font-semibold font-mono tabular-nums text-slate-900 mt-0.5">{ringBufferCount}</div>
               </div>
             </div>
 
             <div>
               <div className="font-semibold text-slate-900 mb-1.5">
-                Verified 4-Scene VisDrone Benchmark (edgefirst-yolov8s-openvino-int8-cpu)
+                Recorded VisDrone replay benchmark · 11 clips
               </div>
               <div className="overflow-x-auto border border-slate-200 rounded">
                 <table className="w-full text-left border-collapse text-[11px]">
@@ -708,33 +889,21 @@ export const TopCommandBar: React.FC<Props> = ({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 font-mono tabular-nums">
-                    <tr>
-                      <td className="py-1.5 px-2.5 font-sans">Basketball court (uav0000086_00000_v)</td>
-                      <td className="py-1.5 px-2.5 text-right">83.73%</td>
-                      <td className="py-1.5 px-2.5 text-right">79.53%</td>
-                      <td className="py-1.5 px-2.5 text-right">17.57</td>
-                    </tr>
-                    <tr>
-                      <td className="py-1.5 px-2.5 font-sans">Original crossing (uav0000339_00001_v)</td>
-                      <td className="py-1.5 px-2.5 text-right">67.43%</td>
-                      <td className="py-1.5 px-2.5 text-right">58.84%</td>
-                      <td className="py-1.5 px-2.5 text-right">14.74</td>
-                    </tr>
-                    <tr>
-                      <td className="py-1.5 px-2.5 font-sans">3rd crossing (uav0000137_00458_v)</td>
-                      <td className="py-1.5 px-2.5 text-right">65.80%</td>
-                      <td className="py-1.5 px-2.5 text-right">79.13%</td>
-                      <td className="py-1.5 px-2.5 text-right">9.16</td>
-                    </tr>
-                    <tr>
-                      <td className="py-1.5 px-2.5 font-sans">4th crossing (uav0000305_00000_v)</td>
-                      <td className="py-1.5 px-2.5 text-right">16.32%</td>
-                      <td className="py-1.5 px-2.5 text-right">52.24%</td>
-                      <td className="py-1.5 px-2.5 text-right">14.57</td>
-                    </tr>
+                    {benchmark.map(scene => (
+                      <tr key={scene.id}>
+                        <td className="py-1.5 px-2.5 font-sans" title={scene.id}>{scene.name}</td>
+                        <td className="py-1.5 px-2.5 text-right">{(100 * scene.precision).toFixed(2)}%</td>
+                        <td className="py-1.5 px-2.5 text-right">{(100 * scene.recall).toFixed(2)}%</td>
+                        <td className="py-1.5 px-2.5 text-right">{scene.fps.toFixed(2)}</td>
+                      </tr>
+                    ))}
                   </tbody>
                 </table>
               </div>
+              <p className="mt-2 text-[11px] text-slate-600">
+                Replay recovery release, 2,887 labeled frames at IoU ≥ 0.50. CPU replay excludes network and JPEG encoding.
+                The 4K result has one valid timing pair. Repeat runs gave inconsistent detections.
+              </p>
             </div>
           </div>
         </div>

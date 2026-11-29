@@ -21,7 +21,7 @@ else:
 
 JWT_ALGORITHM = "HS256"
 
-router = APIRouter(tags=["auth"])
+router = APIRouter(tags=["Auth"])
 
 
 def create_access_token(data: dict, expires_delta: timedelta = timedelta(hours=12)) -> str:

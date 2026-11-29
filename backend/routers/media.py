@@ -1,6 +1,5 @@
-import os
-import shutil
 import uuid
+from pathlib import Path
 from typing import Optional
 
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
@@ -22,7 +21,7 @@ from backend.state import (
     watchlists,
 )
 
-router = APIRouter(tags=["media"])
+router = APIRouter(tags=["Media & Edge CV"])
 
 MAX_UPLOADED_VIDEOS = 10
 MAX_UPLOADS_DIR_BYTES = 500 * 1024 * 1024
@@ -33,20 +32,21 @@ def cleanup_uploads_dir(
     keep_filenames: Optional[set[str]] = None,
 ) -> int:
     """Purge uploaded temp videos on reset or enforce rolling disk/count caps."""
-    if not os.path.isdir(UPLOADS_DIR):
+    uploads_root = Path(UPLOADS_DIR)
+    if not uploads_root.is_dir():
         return 0
     keep = keep_filenames or set()
-    root_real = os.path.realpath(UPLOADS_DIR)
-    entries: list[tuple[float, int, str, str]] = []
-    for name in os.listdir(UPLOADS_DIR):
-        if name.startswith("."):
+    root_real = uploads_root.resolve()
+    entries: list[tuple[float, int, str, Path]] = []
+    for child in uploads_root.iterdir():
+        if child.name.startswith("."):
             continue
-        full_path = os.path.realpath(os.path.join(UPLOADS_DIR, name))
-        if not full_path.startswith(root_real + os.sep) or not os.path.isfile(full_path):
+        full_path = child.resolve()
+        if not full_path.is_relative_to(root_real) or not full_path.is_file():
             continue
         try:
-            st = os.stat(full_path)
-            entries.append((st.st_mtime, st.st_size, name, full_path))
+            st = full_path.stat()
+            entries.append((st.st_mtime, st.st_size, child.name, full_path))
         except OSError:
             continue
 
@@ -56,7 +56,7 @@ def cleanup_uploads_dir(
             if name in keep:
                 continue
             try:
-                os.remove(full_path)
+                full_path.unlink()
                 removed += 1
             except OSError:
                 pass
@@ -72,7 +72,7 @@ def cleanup_uploads_dir(
         if name in keep:
             continue
         try:
-            os.remove(full_path)
+            full_path.unlink()
             total_count -= 1
             total_bytes -= size_b
             removed += 1
@@ -81,43 +81,43 @@ def cleanup_uploads_dir(
     return removed
 
 
-@router.get("/api/v1/media/sources")
+@router.get("/api/v1/media/sources", summary="List curated demo feeds and active media sources")
 def list_media_sources():
     sources = []
-    if os.path.exists(MEDIA_DIR):
-        for f in os.listdir(MEDIA_DIR):
-            if f.lower().endswith((".mp4", ".avi", ".mov", ".mkv")):
-                fp = os.path.join(MEDIA_DIR, f)
+    media_root = Path(MEDIA_DIR)
+    uploads_root = Path(UPLOADS_DIR)
+    if media_root.is_dir():
+        for entry in media_root.iterdir():
+            if entry.is_file() and entry.suffix.lower() in (".mp4", ".avi", ".mov", ".mkv"):
                 sources.append({
-                    "filename": f,
-                    "size_mb": round(os.path.getsize(fp) / (1024 * 1024), 2),
-                    "is_active": stream_state["active_video"] == f,
+                    "filename": entry.name,
+                    "size_mb": round(entry.stat().st_size / (1024 * 1024), 2),
+                    "is_active": stream_state["active_video"] == entry.name,
                     "type": "preloaded",
                 })
-    if os.path.exists(UPLOADS_DIR):
-        for f in os.listdir(UPLOADS_DIR):
-            if f.lower().endswith((".mp4", ".avi", ".mov", ".mkv")):
-                fp = os.path.join(UPLOADS_DIR, f)
+    if uploads_root.is_dir():
+        for entry in uploads_root.iterdir():
+            if entry.is_file() and entry.suffix.lower() in (".mp4", ".avi", ".mov", ".mkv"):
                 sources.append({
-                    "filename": f,
-                    "size_mb": round(os.path.getsize(fp) / (1024 * 1024), 2),
-                    "is_active": stream_state["active_video"] == f,
+                    "filename": entry.name,
+                    "size_mb": round(entry.stat().st_size / (1024 * 1024), 2),
+                    "is_active": stream_state["active_video"] == entry.name,
                     "type": "uploaded",
                 })
     return sources
 
 
-@router.post("/api/v1/media/select")
+@router.post("/api/v1/media/select", summary="Select active demo feed or uploaded video clip")
 def select_media_source(filename: str = Form(...)):
-    safe_name = os.path.basename(filename)
+    safe_name = Path(filename).name
     if filename.isdigit() or filename.startswith("rtsp://") or filename.startswith("http://"):
         activate_source(filename, filename)
         return {"status": "selected", "active_video": filename}
 
     for folder in [MEDIA_DIR, UPLOADS_DIR]:
-        candidate = os.path.join(folder, safe_name)
-        if os.path.exists(candidate):
-            activate_source(candidate, safe_name)
+        candidate = Path(folder) / safe_name
+        if candidate.is_file():
+            activate_source(str(candidate), safe_name)
             return {"status": "selected", "active_video": safe_name}
 
     raise HTTPException(status_code=404, detail=f"Video file '{filename}' not found.")
@@ -157,10 +157,10 @@ def select_live_source(source: str = Form("webcam:0")):
             audit_logger.warning("LIVE_SOURCE_FAILED source=%s err=%s reverted_to=%s", raw, exc, prev_video)
             # Ensure previous bundled clip remains open and healthy
             if cv_pipeline.cap is None or not cv_pipeline.cap.isOpened():
-                fallback_path = os.path.join(MEDIA_DIR, os.path.basename(str(prev_video)))
-                if os.path.isfile(fallback_path):
+                fallback_path = Path(MEDIA_DIR) / Path(str(prev_video)).name
+                if fallback_path.is_file():
                     try:
-                        cv_pipeline.open_video(fallback_path)
+                        cv_pipeline.open_video(str(fallback_path))
                     except Exception:
                         pass
             raise HTTPException(
@@ -169,28 +169,28 @@ def select_live_source(source: str = Form("webcam:0")):
             ) from exc
 
 
-@router.post("/api/v1/media/upload")
+@router.post("/api/v1/media/upload", summary="Upload custom MP4/AVI/MOV video for edge CV inference")
 async def upload_media_file(file: UploadFile = File(...)):
-    clean_filename = f"upload_{uuid.uuid4().hex}_{os.path.basename(file.filename or 'video.mp4')}"
-    dest_path = os.path.join(UPLOADS_DIR, clean_filename)
-    await save_validated_video_upload(file, dest_path)
+    clean_filename = f"upload_{uuid.uuid4().hex}_{Path(file.filename or 'video.mp4').name}"
+    dest_path = Path(UPLOADS_DIR) / clean_filename
+    await save_validated_video_upload(file, str(dest_path))
 
     try:
-        activate_source(dest_path, clean_filename)
+        activate_source(str(dest_path), clean_filename)
     except HTTPException:
-        if os.path.exists(dest_path):
-            os.remove(dest_path)
+        if dest_path.exists():
+            dest_path.unlink()
         raise
     cleanup_uploads_dir(clear_all=False, keep_filenames={clean_filename})
     return {
         "status": "uploaded_and_active",
         "filename": clean_filename,
-        "size_mb": round(os.path.getsize(dest_path) / (1024 * 1024), 2),
+        "size_mb": round(dest_path.stat().st_size / (1024 * 1024), 2),
         "total_frames": cv_pipeline.total_frames,
     }
 
 
-@router.post("/api/v1/demo/toggle_congestion")
+@router.post("/api/v1/demo/toggle_congestion", summary="Toggle degraded low-bandwidth codec simulation")
 def toggle_low_bw():
     with frame_lock:
         stream_state["low_bw_mode"] = not stream_state["low_bw_mode"]
@@ -213,6 +213,8 @@ def reset_demo_state():
         with vault.buffer_lock:
             vault.ring_buffer.clear()
         stream_state["low_bw_mode"] = False
+        stream_state["show_flow_overlay"] = True
+        stream_state["vision_mode"] = "rgb"
         stream_state["geofence_enabled"] = False
         stream_state["drone_override"] = None
         stream_state["active_dispatch_route"] = None
@@ -222,19 +224,19 @@ def reset_demo_state():
         stream_state["gps_spoof_warning"] = None
         stream_state["total_frames"] = 0
         stream_state.pop("last_payload", None)
-        default_clip = os.path.join(MEDIA_DIR, "surveillance_sample_1.mp4")
-        if not os.path.isfile(default_clip) and os.path.isdir(MEDIA_DIR):
+        default_clip = Path(MEDIA_DIR) / "surveillance_sample_1.mp4"
+        media_dir_path = Path(MEDIA_DIR)
+        if not default_clip.is_file() and media_dir_path.is_dir():
             candidates = sorted(
-                os.path.join(MEDIA_DIR, f)
-                for f in os.listdir(MEDIA_DIR)
-                if f.lower().endswith((".mp4", ".avi", ".mov", ".mkv"))
+                p for p in media_dir_path.iterdir()
+                if p.is_file() and p.suffix.lower() in (".mp4", ".avi", ".mov", ".mkv")
             )
             if candidates:
                 default_clip = candidates[0]
-        if os.path.isfile(default_clip):
-            stream_state["active_video"] = os.path.basename(default_clip)
+        if default_clip.is_file():
+            stream_state["active_video"] = default_clip.name
             try:
-                cv_pipeline.open_video(default_clip)
+                cv_pipeline.open_video(str(default_clip))
             except ValueError:
                 pass
         else:
@@ -248,7 +250,7 @@ def reset_demo_state():
     }
 
 
-@router.post("/api/v1/media/geofence")
+@router.post("/api/v1/media/geofence", summary="Configure active virtual geofence polygon overlay")
 def toggle_geofence(enabled: Optional[bool] = Form(None)):
     with frame_lock:
         stream_state["geofence_enabled"] = (
@@ -258,7 +260,7 @@ def toggle_geofence(enabled: Optional[bool] = Form(None)):
         return {"geofence_enabled": stream_state["geofence_enabled"]}
 
 
-@router.post("/api/v1/media/flow_overlay")
+@router.post("/api/v1/media/flow_overlay", summary="Toggle Lucas-Kanade optical-flow visualization overlay")
 def toggle_flow_overlay(enabled: Optional[bool] = Form(None)):
     with frame_lock:
         stream_state["show_flow_overlay"] = (
@@ -268,7 +270,7 @@ def toggle_flow_overlay(enabled: Optional[bool] = Form(None)):
         return {"show_flow_overlay": stream_state["show_flow_overlay"]}
 
 
-@router.post("/api/v1/media/vision_mode")
+@router.post("/api/v1/media/vision_mode", summary="Switch active Edge CV detector vision mode")
 def set_vision_mode(vision_mode: str = Form(...)):
     allowed = {"rgb", "low_light_clahe", "thermal_lut"}
     if vision_mode not in allowed:

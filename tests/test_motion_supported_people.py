@@ -82,6 +82,27 @@ def test_tiled_refresh_retains_current_evidence_only_outside_the_scanned_region(
     assert not len(detector._select_tiled(empty, other_band, np.zeros_like(gray)))
 
 
+def test_detail_crop_skips_only_when_no_regular_box_can_corroborate_it():
+    crop = (100, 100, 200, 200)
+    boxes = np.array([[15, 15, 35, 55], [80, 110, 110, 135], [100, 100, 195, 195]], np.float32)
+    assert not AerialPersonDetector._can_confirm_detail(boxes, crop)
+
+    # A box crossing the crop boundary can still corroborate a fully contained detail.
+    plausible = np.array([[95, 110, 115, 135]], np.float32)
+    assert AerialPersonDetector._can_confirm_detail(plausible, crop)
+
+
+def test_uhd_calibration_widens_only_supported_upright_boxes_below_the_width_gate():
+    detector = state()
+    detector.tiled = True
+    gray = np.zeros((80, 100), np.uint8)
+    rows = np.array([[10, 10, 20, 42, .8, 0], [40, 10, 47, 42, .8, 0],
+                     [60, 10, 75, 42, .8, 0], [84, 10, 94, 42, .4, 0]], np.float32)
+    found = detector.select(rows, gray)
+    widths = found[:, 2] - found[:, 0]
+    np.testing.assert_allclose(widths, [15.04, 7, 15, 10], atol=.001)
+
+
 def test_cached_mask_kernels_match_the_previous_privacy_blur():
     frame = np.random.default_rng(15).integers(0, 256, (100, 100, 3), dtype=np.uint8)
     expected = frame.copy()

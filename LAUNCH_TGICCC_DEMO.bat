@@ -26,6 +26,8 @@ if exist "scripts\preflight_tgiccc.py" (
     echo [2/4] Skipping pre-flight script (not found).
 )
 
+python scripts\preflight_tgiccc.py --running
+if not errorlevel 1 goto ready
 echo [3/4] Starting GarudaSense Command Gateway on http://127.0.0.1:8000 ...
 start "GarudaSense Gateway" /min cmd /c "python -m uvicorn backend.app:app --host 127.0.0.1 --port 8000"
 
@@ -37,6 +39,7 @@ if errorlevel 1 (
     exit /b 1
 )
 
+:ready
 echo Launching http://127.0.0.1:8000 in default browser...
 start "" "http://127.0.0.1:8000"
 echo GarudaSense is LIVE at http://127.0.0.1:8000

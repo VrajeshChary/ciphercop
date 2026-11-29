@@ -3,9 +3,12 @@ import re
 import threading
 import time
 from collections import defaultdict, deque
+from pathlib import Path
 from typing import Deque, Dict
 
 from fastapi import HTTPException, Request, UploadFile
+
+from backend.forensic_vault import atomic_file_write
 
 SAFE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{3,64}$")
 
@@ -64,39 +67,32 @@ async def save_validated_video_upload(
     dest_path: str,
     max_bytes: int = MAX_MEDIA_UPLOAD_BYTES,
 ) -> int:
-    """Stream an uploaded video to disk with magic-byte and size-cap enforcement."""
+    """Stream an uploaded video atomically to disk with magic-byte and size-cap enforcement."""
     total_bytes = 0
     chunk_size = 1024 * 1024
     first_chunk = True
-    try:
-        with open(dest_path, "wb") as out:
-            while True:
-                chunk = await upload_file.read(chunk_size)
-                if not chunk:
-                    break
-                if first_chunk:
-                    validate_video_header(chunk)
-                    first_chunk = False
-                total_bytes += len(chunk)
-                if total_bytes > max_bytes:
-                    raise HTTPException(
-                        status_code=413,
-                        detail=f"Video upload exceeds maximum allowed size of {max_bytes // (1024 * 1024)} MB.",
-                    )
-                out.write(chunk)
+    dest = Path(dest_path)
+    with atomic_file_write(dest, binary=True) as out:
+        while True:
+            chunk = await upload_file.read(chunk_size)
+            if not chunk:
+                break
+            if first_chunk:
+                validate_video_header(chunk)
+                first_chunk = False
+            total_bytes += len(chunk)
+            if total_bytes > max_bytes:
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"Video upload exceeds maximum allowed size of {max_bytes // (1024 * 1024)} MB.",
+                )
+            out.write(chunk)
         if first_chunk:
             raise HTTPException(
                 status_code=415,
                 detail="Unsupported video media type: empty file.",
             )
-        return total_bytes
-    except Exception:
-        if os.path.exists(dest_path):
-            try:
-                os.remove(dest_path)
-            except OSError:
-                pass
-        raise
+    return total_bytes
 
 
 def enforce_upload_stream_size(upload_file: UploadFile, max_bytes: int = MAX_EVIDENCE_VERIFY_BYTES) -> None:

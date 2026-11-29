@@ -6,6 +6,7 @@ import threading
 import time
 from datetime import datetime, timedelta, timezone
 from logging.handlers import RotatingFileHandler
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from fastapi import HTTPException
@@ -22,13 +23,14 @@ except ImportError:
     generate_mission_aar_pdf = None
     HAS_REPORTLAB = False
 
-MEDIA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "media")
-UPLOADS_DIR = os.path.join(MEDIA_DIR, "uploads")
-EVIDENCE_PDF_DIR = os.environ.get("GARUDASENSE_EVIDENCE_DIR") or os.path.join(os.path.dirname(__file__), "evidence_storage")
-LOGS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "logs")
-os.makedirs(UPLOADS_DIR, exist_ok=True)
-os.makedirs(EVIDENCE_PDF_DIR, exist_ok=True)
-os.makedirs(LOGS_DIR, exist_ok=True)
+BASE_DIR = Path(__file__).resolve().parent
+MEDIA_DIR = str(BASE_DIR / "media")
+UPLOADS_DIR = os.environ.get("GARUDASENSE_UPLOADS_DIR") or str(Path(MEDIA_DIR) / "uploads")
+EVIDENCE_PDF_DIR = os.environ.get("GARUDASENSE_EVIDENCE_DIR") or str(BASE_DIR / "evidence_storage")
+LOGS_DIR = os.environ.get("GARUDASENSE_LOGS_DIR") or str(BASE_DIR / "logs")
+Path(UPLOADS_DIR).mkdir(parents=True, exist_ok=True)
+Path(EVIDENCE_PDF_DIR).mkdir(parents=True, exist_ok=True)
+Path(LOGS_DIR).mkdir(parents=True, exist_ok=True)
 
 
 def _configure_audit_logger() -> logging.Logger:
@@ -36,7 +38,7 @@ def _configure_audit_logger() -> logging.Logger:
     if not logger.handlers:
         logger.setLevel(logging.INFO)
         handler = RotatingFileHandler(
-            os.path.join(LOGS_DIR, "garudasense.log"),
+            str(Path(LOGS_DIR) / "garudasense.log"),
             maxBytes=5 * 1024 * 1024,
             backupCount=3,
             encoding="utf-8",
@@ -102,18 +104,20 @@ hitl_alerts: Dict[str, List[Dict[str, Any]]] = db.load_hitl_alerts()
 _dedup_monotonic: Dict[tuple, float] = {}
 frame_lock = threading.RLock()
 
-default_video = os.path.join(MEDIA_DIR, "surveillance_sample_1.mp4")
-if not os.path.exists(default_video) and os.path.exists(MEDIA_DIR):
-    mp4s = [os.path.join(MEDIA_DIR, f) for f in os.listdir(MEDIA_DIR) if f.endswith(".mp4")]
+media_path = Path(MEDIA_DIR)
+default_video_path = media_path / "surveillance_sample_1.mp4"
+if not default_video_path.is_file() and media_path.is_dir():
+    mp4s = sorted(p for p in media_path.iterdir() if p.is_file() and p.suffix.lower() == ".mp4")
     if mp4s:
-        default_video = mp4s[0]
+        default_video_path = mp4s[0]
+default_video = str(default_video_path)
 
-weights_path = os.path.join(os.path.dirname(MEDIA_DIR), "..", "yolov8n.pt")
+weights_path = str(BASE_DIR.parent / "yolov8n.pt")
 cv_pipeline = RealVideoCVPipeline(default_video, weights_path=weights_path)
 
-TELEMETRY_TRACK_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sample_hyderabad_telemetry.json")
+TELEMETRY_TRACK_PATH = str(BASE_DIR / "sample_hyderabad_telemetry.json")
 flight_telemetry_track: List[Dict[str, Any]] = []
-if os.path.exists(TELEMETRY_TRACK_PATH):
+if Path(TELEMETRY_TRACK_PATH).is_file():
     try:
         import json
         with open(TELEMETRY_TRACK_PATH, "r", encoding="utf-8") as f:
@@ -148,6 +152,33 @@ RESPONDER_UNITS: List[Dict[str, Any]] = [
     {"unit_id": "2W-BLUECOLT-19", "unit_type": "Two-Wheeler", "lat": 17.4258, "lon": 78.4702, "speed_kmh": 45.0},
     {"unit_id": "2W-BLUECOLT-27", "unit_type": "Two-Wheeler", "lat": 17.4162, "lon": 78.4648, "speed_kmh": 45.0},
 ]
+
+
+PENDING_ALERT_STATUSES = frozenset({"PENDING_REVIEW", "PENDING_CONFIRMATION"})
+
+VALID_ALERT_TRANSITIONS: Dict[str, frozenset] = {
+    "PENDING_REVIEW": frozenset({"OFFICER_CONFIRMED", "OFFICER_DISMISSED"}),
+    "PENDING_CONFIRMATION": frozenset({"OFFICER_CONFIRMED", "OFFICER_DISMISSED"}),
+    "OFFICER_CONFIRMED": frozenset({"DISPATCHED_DIAL112"}),
+    "OFFICER_DISMISSED": frozenset(),
+    "DISPATCHED_DIAL112": frozenset(),
+}
+
+
+def validate_alert_transition(current_status: str, target_status: str) -> str:
+    """Validate an HITL alert state transition, raising HTTP 409 Conflict if disallowed."""
+    curr = (current_status or "").strip().upper()
+    allowed = VALID_ALERT_TRANSITIONS.get(curr, frozenset())
+    if target_status not in allowed:
+        allowed_desc = ", ".join(sorted(allowed)) if allowed else "none (terminal state)"
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"Illegal alert state transition from '{curr or 'UNKNOWN'}' to '{target_status}'. "
+                f"Allowed transitions: {allowed_desc}."
+            ),
+        )
+    return curr
 
 
 def get_vault() -> BSA2023EvidenceVault:
@@ -227,7 +258,7 @@ def record_deduplicated_alert(
     dedup_slot = (mission_id, alert_type, dedup_key)
     for existing in mission_alerts:
         if (
-            existing.get("status") == "PENDING_CONFIRMATION"
+            existing.get("status") in PENDING_ALERT_STATUSES
             and existing.get("type") == alert_type
             and existing.get("dedup_key") == dedup_key
         ):
@@ -276,7 +307,7 @@ def purge_unsealed_mission_data(mission_id: str) -> Dict[str, Any]:
             purged_frames = len(active_vault.ring_buffer)
             active_vault.ring_buffer.clear()
         mission_alerts = alerts_store.get(mission_id, [])
-        kept = [a for a in mission_alerts if a.get("status") != "PENDING_CONFIRMATION"]
+        kept = [a for a in mission_alerts if a.get("status") not in PENDING_ALERT_STATUSES]
         purged_alerts = len(mission_alerts) - len(kept)
         alerts_store[mission_id] = kept
         for key in [k for k in _dedup_monotonic if k[0] == mission_id]:

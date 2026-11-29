@@ -9,13 +9,16 @@ import {
   X,
   Loader2
 } from 'lucide-react';
+import { FileDropzone } from './FileDropzone';
+import { validateUploadFile } from '../utils/fileValidation';
 
 interface Props {
   watchlist: WatchlistTarget[];
   onAddTarget: (formData: FormData) => Promise<void>;
+  onNotify?: (type: 'success' | 'warning' | 'error', message: string) => void;
 }
 
-export const WatchlistDirectoryView: React.FC<Props> = ({ watchlist, onAddTarget }) => {
+export const WatchlistDirectoryView: React.FC<Props> = ({ watchlist, onAddTarget, onNotify }) => {
   const [showAddModal, setShowAddModal] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
 
@@ -45,6 +48,14 @@ export const WatchlistDirectoryView: React.FC<Props> = ({ watchlist, onAddTarget
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isSubmitting) return;
+    if (targetPhoto) {
+      const err = validateUploadFile(targetPhoto, 'image');
+      if (err) {
+        setSubmitError(err);
+        onNotify?.('error', err);
+        return;
+      }
+    }
     setSubmitError(null);
     setIsSubmitting(true);
     const fd = new FormData();
@@ -278,11 +289,18 @@ export const WatchlistDirectoryView: React.FC<Props> = ({ watchlist, onAddTarget
 
               <div>
                 <label className="block text-slate-700 font-medium mb-1">Reference Crop (HSV histogram extracted in RAM; image not stored)</label>
-                <input
-                  type="file"
-                  accept="image/jpeg,image/png"
-                  onChange={(e) => setTargetPhoto(e.target.files ? e.target.files[0] : null)}
-                  className="w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border file:border-slate-300 file:text-xs file:bg-slate-50 file:text-slate-700 cursor-pointer"
+                <FileDropzone
+                  kind="image"
+                  accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
+                  file={targetPhoto}
+                  onFileSelect={setTargetPhoto}
+                  onValidationError={(msg) => {
+                    setSubmitError(msg);
+                    onNotify?.('error', msg);
+                  }}
+                  label="Drag & drop suspect crop, or click to browse"
+                  hint=".jpg, .jpeg, .png, .webp · Max 10 MB"
+                  disabled={isSubmitting}
                 />
               </div>
 

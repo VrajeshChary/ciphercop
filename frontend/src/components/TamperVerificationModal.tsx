@@ -10,6 +10,9 @@ import {
   Loader2
 } from 'lucide-react';
 import { SealedCertificate } from '../types';
+import { CopyButton, CopyableHash } from './CopyButton';
+import { FileDropzone } from './FileDropzone';
+import { validateUploadFile } from '../utils/fileValidation';
 
 interface VerificationResult {
   evidence_id: string;
@@ -91,6 +94,12 @@ export const TamperVerificationModal: React.FC<Props> = ({
   const handleUploadAndVerify = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!candidateFile || isVerifying) return;
+    const validationErr = validateUploadFile(candidateFile, 'evidence');
+    if (validationErr) {
+      setErrorMsg(validationErr);
+      onNotify?.('error', validationErr);
+      return;
+    }
 
     setIsVerifying(true);
     setVerificationResult(null);
@@ -157,12 +166,18 @@ export const TamperVerificationModal: React.FC<Props> = ({
 
         {/* Evidence Target Details */}
         <div className="bg-slate-50 p-3 rounded-md border border-slate-200 flex flex-wrap items-center justify-between text-xs measured gap-2">
-          <div>
+          <div className="flex items-center gap-1.5">
             <span className="text-slate-500">Target Evidence Record: </span>
-            <span className="text-blue-700 font-semibold">{evId}</span>
+            <span className="text-blue-700 font-semibold font-mono">{evId}</span>
+            <CopyButton value={evId} label="Evidence ID" />
           </div>
-          <div className="text-slate-500 text-[11px]">
-            Expected SHA-256 Digest: <span className="text-slate-800 font-mono truncate max-w-xs">{sealedEvidence?.raw_file_sha256?.substring(0, 16)}...</span>
+          <div className="text-slate-500 text-[11px] flex items-center gap-1.5">
+            <span>Expected SHA-256 Digest:</span>
+            <CopyableHash
+              hash={sealedEvidence?.raw_file_sha256}
+              label="BSA-2023 SHA-256 hash"
+              className="text-slate-800"
+            />
           </div>
         </div>
 
@@ -194,14 +209,24 @@ export const TamperVerificationModal: React.FC<Props> = ({
           <label className="block font-medium text-slate-700">
             Choose a copy of the sealed bundle to verify
           </label>
-          <div className="flex items-center gap-2">
-            <input
-              type="file"
-              accept="*/*"
-              disabled={isVerifying}
-                  onChange={(e) => { setCandidateFile(e.target.files?.[0] ?? null); setVerificationResult(null); setErrorMsg(null); }}
-              className="flex-1 text-xs text-slate-600 file:mr-2 file:py-1 file:px-3 file:rounded file:border file:border-slate-300 file:text-xs file:bg-white file:text-slate-700 cursor-pointer"
-            />
+          <FileDropzone
+            kind="evidence"
+            accept="*/*"
+            file={candidateFile}
+            onFileSelect={(selected) => {
+              setCandidateFile(selected);
+              setVerificationResult(null);
+              setErrorMsg(null);
+            }}
+            onValidationError={(msg) => {
+              setErrorMsg(msg);
+              onNotify?.('error', msg);
+            }}
+            label="Drag & drop sealed bundle copy, or click to browse"
+            hint="Any candidate file (.bin, .mp4, etc.) · Must be > 0 bytes"
+            disabled={isVerifying}
+          />
+          <div className="flex justify-end">
             <button
               type="submit"
               disabled={!candidateFile || isVerifying}
@@ -250,15 +275,21 @@ export const TamperVerificationModal: React.FC<Props> = ({
                     <span className="text-slate-800 font-semibold">{verificationResult.filename}</span>
                     <span className="text-slate-400"> ({verificationResult.candidate_size_bytes} bytes)</span>
                   </div>
-                  <div className="break-all font-mono">
-                    <span className="text-slate-500">Expected SHA-256: </span>
-                    <span className="text-slate-800">{verificationResult.expected_sha256}</span>
+                  <div className="flex items-center gap-1.5 font-mono">
+                    <span className="text-slate-500 shrink-0">Expected SHA-256: </span>
+                    <CopyableHash
+                      hash={verificationResult.expected_sha256}
+                      label="Expected SHA-256"
+                      className="text-slate-800"
+                    />
                   </div>
-                  <div className="break-all font-mono">
-                    <span className="text-slate-500">Computed SHA-256: </span>
-                    <span className={verificationResult.status === 'VERIFIED_INTACT' ? 'text-emerald-700 font-semibold' : 'text-red-700 font-semibold'}>
-                      {verificationResult.computed_sha256}
-                    </span>
+                  <div className="flex items-center gap-1.5 font-mono">
+                    <span className="text-slate-500 shrink-0">Computed SHA-256: </span>
+                    <CopyableHash
+                      hash={verificationResult.computed_sha256}
+                      label="Computed SHA-256"
+                      className={verificationResult.status === 'VERIFIED_INTACT' ? 'text-emerald-700 font-semibold' : 'text-red-700 font-semibold'}
+                    />
                   </div>
                   {verificationResult.tamper_details && (
                     <div className="mt-1 pt-1 border-t border-slate-200 text-red-700 font-mono text-[10px]">

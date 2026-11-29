@@ -11,12 +11,15 @@ Checks:
 """
 
 import importlib
+import json
 import os
 import re
 import sqlite3
 import subprocess
 import sys
 import time
+import tempfile
+import uuid
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -51,9 +54,11 @@ def _check_frontend_dist() -> Tuple[bool, str]:
     index_path = ROOT / "frontend" / "dist" / "index.html"
     if not index_path.is_file():
         return False, f"Missing {index_path}"
-    assets_dir = ROOT / "frontend" / "dist" / "assets"
-    asset_count = len(list(assets_dir.glob("*"))) if assets_dir.is_dir() else 0
-    return True, f"index.html ready ({asset_count} bundled asset files)"
+    refs = re.findall(r'(?:src|href)=["\'](/assets/[^"\']+)["\']', index_path.read_text(encoding="utf-8"))
+    missing = [ref for ref in refs if not (index_path.parent / ref.lstrip("/")).is_file()]
+    if missing or not any(ref.endswith(".js") for ref in refs):
+        return False, f"Missing frontend entrypoint or assets: {missing}"
+    return True, f"index.html and {len(refs)} referenced assets ready"
 
 
 def _check_bundled_videos() -> Tuple[bool, str]:
@@ -82,15 +87,17 @@ def _check_storage_writable() -> Tuple[bool, str]:
     try:
         db_path.parent.mkdir(parents=True, exist_ok=True)
         conn = sqlite3.connect(str(db_path), timeout=5.0)
-        conn.execute("CREATE TABLE IF NOT EXISTS _preflight_probe (id INTEGER PRIMARY KEY)")
-        conn.execute("DROP TABLE _preflight_probe")
-        conn.commit()
-        conn.close()
+        try:
+            conn.execute("BEGIN")
+            conn.execute(f"CREATE TABLE _preflight_{uuid.uuid4().hex} (id INTEGER PRIMARY KEY)")
+            conn.rollback()
+        finally:
+            conn.close()
 
         ev_dir.mkdir(parents=True, exist_ok=True)
-        probe = ev_dir / ".preflight_write_probe"
-        probe.write_text("ok", encoding="utf-8")
-        probe.unlink()
+        with tempfile.NamedTemporaryFile(dir=ev_dir) as probe:
+            probe.write(b"ok")
+            probe.flush()
         return True, f"DB ({db_path.name}) & {ev_dir.name}/ writable"
     except Exception as exc:
         return False, f"Storage error: {exc}"
@@ -118,9 +125,11 @@ def _check_live_server() -> Tuple[bool, str]:
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
-        deadline = time.monotonic() + 8.0
+        deadline = time.monotonic() + 40.0
         while time.monotonic() < deadline:
             if _http_get_status(base_url + "/healthz", timeout=0.5) == 200:
+                break
+            if started_proc.poll() is not None:
                 break
             time.sleep(0.25)
 
@@ -128,6 +137,15 @@ def _check_live_server() -> Tuple[bool, str]:
         statuses = {ep: _http_get_status(base_url + ep, timeout=2.0) for ep in endpoints}
         all_ok = all(code == 200 for code in statuses.values())
         summary = ", ".join(f"{ep}={code}" for ep, code in statuses.items())
+        if all_ok:
+            try:
+                with urllib.request.urlopen(base_url + "/healthz", timeout=2) as response:
+                    health = json.load(response)
+                all_ok = health.get("service") == "GarudaSense Command Gateway" and health.get("status") == "ok"
+            except (OSError, ValueError, AttributeError):
+                all_ok = False
+            if not all_ok:
+                summary += ", gateway identity or database health failed"
         return all_ok, summary
     finally:
         if started_proc is not None:
@@ -136,6 +154,16 @@ def _check_live_server() -> Tuple[bool, str]:
                 started_proc.wait(timeout=3.0)
             except subprocess.TimeoutExpired:
                 started_proc.kill()
+                started_proc.wait()
+
+
+def running_gateway() -> bool:
+    try:
+        with urllib.request.urlopen("http://127.0.0.1:8000/healthz", timeout=2) as response:
+            health = json.load(response)
+        return health.get("service") == "GarudaSense Command Gateway" and health.get("status") == "ok"
+    except (OSError, ValueError, AttributeError):
+        return False
 
 
 def _check_zero_external_network() -> Tuple[bool, str]:
@@ -146,7 +174,7 @@ def _check_zero_external_network() -> Tuple[bool, str]:
     ext_refs = re.findall(r'(?:src|href)=["\'](https?://[^"\']+)["\']', html, flags=re.IGNORECASE)
     if ext_refs:
         return False, f"External CDN refs in index.html: {', '.join(ext_refs)}"
-    return True, "0 external CDN script/style refs; 100% offline-capable"
+    return True, "No external script/style URLs in the dashboard entry HTML"
 
 
 def main() -> int:
@@ -157,7 +185,7 @@ def main() -> int:
         ("3. 4x Bundled Demo Videos", _check_bundled_videos),
         ("4. SQLite & Evidence Dir", _check_storage_writable),
         ("5. Live Server HTTP 200", _check_live_server),
-        ("6. Zero External Network", _check_zero_external_network),
+        ("6. Local dashboard assets", _check_zero_external_network),
     ]
 
     rows: List[Tuple[str, bool, str]] = []
@@ -179,4 +207,6 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--running"]:
+        raise SystemExit(0 if running_gateway() else 1)
     raise SystemExit(main())

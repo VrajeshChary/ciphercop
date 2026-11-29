@@ -1,6 +1,7 @@
 import React from 'react';
 import type { LiveTelemetryFrame } from '../types';
 import { formatIstTime, formatUtcIso } from '../utils/timeFormat';
+import { CopyableCoords } from './CopyButton';
 import { WifiOff, Crosshair, Activity, AlertTriangle, CheckCircle2, ShieldAlert, Eye } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -58,15 +59,20 @@ export const LiveAerialFeed: React.FC<Props> = ({
   const activeVisionMode = crowd?.vision_mode ?? visionMode;
   const isGeofenceActive = currentFrame?.geofence_enabled ?? geofenceActive;
   const crowdLevel = crowd?.alert_level;
-  const isCrush = crowdLevel === 'RED_CRUSH_WARNING';
+  const isCrush = crowdLevel === 'RED_CRUSH_WARNING' || crowd?.status === 'RED';
   const isAmber = crowdLevel === 'AMBER_CONGESTION';
+  const isUrgencyHeader = isCrush || currentFrame?.telemetry_status === 'GPS_ANOMALY_HOLD';
   const isPassed = Boolean(qualityGate?.crop_quality_passed ?? qualityGate?.allow_frt);
   return (
     <div className="flex flex-col gap-3 h-full min-w-0">
       {/* 1. Main Aerial Surveillance Viewport Card */}
       <div className="rounded-lg bg-white border border-slate-700/60 shadow-xs overflow-hidden flex flex-col">
         {/* Aligned Pane Header (matches GeospatialMap h-11 px-4 border-b border-slate-700/60) */}
-        <div className="h-11 px-4 border-b border-slate-700/60 flex items-center justify-between gap-2 text-xs bg-white shrink-0">
+        <div
+          className={`h-11 px-4 border-b border-slate-700/60 flex items-center justify-between gap-2 text-xs bg-white shrink-0 transition-shadow ${
+            isUrgencyHeader ? 'urgency-ring-crimson' : ''
+          }`}
+        >
           <div className="flex items-center gap-2 min-w-0">
             <Crosshair className="w-4 h-4 text-blue-600 shrink-0" />
             <h2 className="font-semibold whitespace-nowrap">Video replay</h2>
@@ -236,12 +242,11 @@ export const LiveAerialFeed: React.FC<Props> = ({
           </div>
           <div className="min-w-0 col-span-2 sm:col-span-4">
             <div className="text-[10px] text-slate-500 font-normal">GPS Coordinates</div>
-            <div
-              title={telemetry ? `${telemetry.lat.toFixed(5)}° N, ${telemetry.lon.toFixed(5)}° E` : 'Awaiting GPS'}
-              className="text-slate-900 font-medium font-mono tabular-nums truncate min-w-[168px]"
-            >
-              {telemetry?.lat?.toFixed(5) ?? '—'}° N, {telemetry?.lon?.toFixed(5) ?? '—'}° E
-            </div>
+            <CopyableCoords
+              lat={telemetry?.lat}
+              lon={telemetry?.lon}
+              className="text-slate-900 font-medium min-w-[172px]"
+            />
           </div>
           <div className="min-w-0 sm:col-span-2">
             <div className="text-[10px] text-slate-500 font-normal">Frame sequence</div>

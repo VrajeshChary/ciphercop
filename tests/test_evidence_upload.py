@@ -75,3 +75,61 @@ def test_seal_survives_restart_and_duplicate_is_rejected(tmp_path, monkeypatch):
     assert len([r for r in results if r]) == 1
     assert first.get_sealed_certificate("EV-NEW")["previous_ledger_sha256"] == sealed["chained_ledger_sha256"]
     assert first.verify_file_on_disk("EV-RESTART")["match"]
+
+
+def test_atomic_forensic_writes_and_utf8_cross_platform_io(tmp_path, monkeypatch):
+    import ast
+    import os
+    import pytest
+
+    # 1. Verify sealed .bin, metadata manifest JSON, and no leftover .tmp files
+    storage = tmp_path / "vault_atomic"
+    v = BSA2023EvidenceVault(storage_dir=str(storage))
+    v.ingest_frame_bytes(1, b"ATOMIC_FRAME_BYTES")
+    cert = v.seal_incident("EV-ATOMIC-01", "M-HYD-2026-01", "operator")
+    bin_file = storage / "EV-ATOMIC-01_original.bin"
+    manifest_file = storage / "EV-ATOMIC-01_manifest.json"
+    assert bin_file.is_file() and bin_file.read_bytes() == b"ATOMIC_FRAME_BYTES"
+    assert manifest_file.is_file() and "EV-ATOMIC-01" in manifest_file.read_text(encoding="utf-8")
+    assert cert["storage_files"]["original_file"] == bin_file.name
+    assert cert["storage_files"]["manifest_file"] == manifest_file.name
+    assert list(storage.glob("*.tmp")) == []
+
+    # 2. Simulated atomic swap crash must leave zero partial target or leftover .tmp files
+    v.ingest_frame_bytes(2, b"CRASH_SIM_BYTES")
+
+    def _boom_replace(src, dst):
+        raise OSError("Simulated power loss during atomic replace")
+
+    monkeypatch.setattr(os, "replace", _boom_replace)
+    with pytest.raises(OSError, match="Simulated power loss"):
+        v.seal_incident("EV-ATOMIC-FAIL", "M-HYD-2026-01", "operator")
+
+    assert not (storage / "EV-ATOMIC-FAIL_original.bin").exists()
+    assert not (storage / "EV-ATOMIC-FAIL_manifest.json").exists()
+    assert list(storage.glob("*.tmp")) == []
+    assert v.get_sealed_certificate("EV-ATOMIC-FAIL") is None
+
+    # 3. Verify all text open()/read_text()/write_text() in backend/ and scripts/ specify encoding="utf-8"
+    for folder in ("backend", "scripts"):
+        for py_file in Path(folder).rglob("*.py"):
+            tree = ast.parse(py_file.read_text(encoding="utf-8-sig"), filename=str(py_file))
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.Call):
+                    continue
+                fname = node.func.id if isinstance(node.func, ast.Name) else getattr(node.func, "attr", None)
+                kw = {k.arg: k.value for k in node.keywords if k.arg}
+                if fname == "open":
+                    mode_node = node.args[1] if len(node.args) >= 2 else kw.get("mode")
+                    mode = mode_node.value if isinstance(mode_node, ast.Constant) else "r"
+                    if "b" not in str(mode):
+                        enc = kw.get("encoding")
+                        assert isinstance(enc, ast.Constant) and str(enc.value).lower() == "utf-8", (
+                            f"{py_file}:{node.lineno} open() missing encoding='utf-8'"
+                        )
+                elif fname in {"read_text", "write_text"}:
+                    enc = kw.get("encoding")
+                    assert isinstance(enc, ast.Constant) and str(enc.value).lower() == "utf-8", (
+                        f"{py_file}:{node.lineno} {fname}() missing encoding='utf-8'"
+                    )
+
