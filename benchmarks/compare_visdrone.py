@@ -38,6 +38,7 @@ TEST_DEV_AVENUE = ("uav0000188_00000_v", 1, 120)
 FIELDS = ("frame", "track", "x", "y", "width", "height", "category", "truncation", "occlusion")
 GROUPS = ("small", "partial", "heavy", "any_occlusion", "small_occluded")
 FROZEN_BASELINES = {
+    "stable-4k": "dae47c6379b81d5f88a4c520baea96c581ad39cb12be2f8d47cf9398fecfb799",
     "replay-recovery": "de85e093c4eacc00426268c6e0a563b6663c4cabad1e53b56143e90295c217e4",
     "occlusion-throughput": "349f3c2513518b9c4f9e4669a429e8dd46fbe7c17ac699bf6abfd3f6dbd424af",
     "heartbeat-release": "681263b33bec68af8b3b5631c0047be0eaafcc8ac7538c0063840adb5b22e818",
@@ -338,6 +339,7 @@ def main():
                   "heartbeat-release": "visdrone-occlusion-throughput",
                   "occlusion-throughput": "visdrone-replay-recovery",
                   "replay-recovery": "visdrone-stable-4k",
+                  "stable-4k": "visdrone-fast-4k",
                   "uhd-detail": "visdrone-heartbeat-release"}[args.baseline_version]
         args.output = Path("deliverables/verification") / folder
     args.output.mkdir(parents=True, exist_ok=True)
@@ -353,11 +355,12 @@ def main():
                         args.baseline_source.read_text(encoding="utf-8").splitlines(True),
                         fromfile="a/backend/edge_pipeline.py", tofile="b/backend/edge_pipeline.py")
     (args.output / "restore-baseline.patch").write_text("".join(diff), encoding="utf-8")
-    if args.baseline_version in {"visdrone-partial", "antigravity", "release", "throughput", "refinement", "crossing-precision", "intersection-precision", "uhd-recovery", "uhd-detail", "heartbeat-release", "occlusion-throughput", "replay-recovery"}:
+    if args.baseline_version in {"visdrone-partial", "antigravity", "release", "throughput", "refinement", "crossing-precision", "intersection-precision", "uhd-recovery", "uhd-detail", "heartbeat-release", "occlusion-throughput", "replay-recovery", "stable-4k"}:
         if args.baseline_detector is None:
             parser.error(f"The {args.baseline_version} baseline requires --baseline-detector")
         frozen = args.baseline_detector.read_text(encoding="utf-8")
         accepted = {
+            "stable-4k": {"71a2d78e3b9bca1a4dd035d65a18b95e01811aec6f5aadb4142eb41d317d1b3a"},
             "replay-recovery": {"0149bc88b739ac3aa9cca1c8d2567123688a9d733e3f3dde4df99be88aa178d8"},
             "occlusion-throughput": {"c9bd65d503fd810098c12fd8a7d03b9c9d000a6818d30409e46ec421dd50315a"},
             "heartbeat-release": {"ad69a8190d833ced91dccba7f8b4216d390d5d5e15398f143229578c143c1d10"},
@@ -407,7 +410,7 @@ def main():
                     expected = "yolov8" if args.baseline_version == "pytorch960" else "yolov8-openvino-int8-cpu"
                     if args.baseline_version == "visdrone-precision":
                         expected = "visdrone-yolo11n-openvino-int8-cpu"
-                    elif args.baseline_version in {"visdrone-partial", "antigravity", "release", "throughput", "refinement", "crossing-precision", "intersection-precision", "uhd-recovery", "uhd-detail", "heartbeat-release", "occlusion-throughput", "replay-recovery"}:
+                    elif args.baseline_version in {"visdrone-partial", "antigravity", "release", "throughput", "refinement", "crossing-precision", "intersection-precision", "uhd-recovery", "uhd-detail", "heartbeat-release", "occlusion-throughput", "replay-recovery", "stable-4k"}:
                         expected = "edgefirst-yolov8s-openvino-int8-cpu"
                 else:
                     src, weights, expected = production, args.candidate_weights, args.candidate_backend

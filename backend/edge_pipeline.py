@@ -102,6 +102,11 @@ def _image_motion(prev_gray, curr_gray):
     return angular_std, mean_speed
 
 
+def _tracking_image(frame):
+    scale = min(.5, 960.0 / max(frame.shape[:2]))
+    return cv2.resize(frame, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+
+
 def _prepare_preview(frame, previous_gray, refresh_flow, tracking_frame=None, timing: Optional[Dict[str, float]] = None):
     """Prepare the display and crowd-motion input independently of detection."""
     t0 = time.perf_counter() if timing is not None else 0.0
@@ -742,9 +747,16 @@ class RealVideoCVPipeline:
                     if stop.is_set():
                         break
                     raise
+                tracking_frame = None
+                if ok and frame is not None and self.aerial_person_detector is not None:
+                    height, width = frame.shape[:2]
+                    if max(height, width) >= 3200 and min(height, width) >= 1600:
+                        # The detector and preview need exactly this raster.
+                        # Prepare it while the previous frame is being processed.
+                        tracking_frame = _tracking_image(frame)
                 while not stop.is_set():
                     try:
-                        q.put((ok, frame), timeout=0.05)
+                        q.put((ok, frame, tracking_frame), timeout=0.05)
                         break
                     except queue.Full:
                         continue
@@ -852,7 +864,8 @@ class RealVideoCVPipeline:
                 motion_active = optimized and self.aerial_person_detector is not None
                 if motion_active:
                     try:
-                        rows = self.aerial_person_detector.detect(frame, tracking_frame=tracking_frame)
+                        rows = self.aerial_person_detector.detect(frame, tracking_frame=tracking_frame,
+                                                                 motion_worker=self.motion_worker)
                     except Exception as exc:
                         logging.getLogger(__name__).warning("Disabling EdgeFirst aerial detector: %s", exc)
                         self.aerial_person_detector = None
@@ -1075,6 +1088,7 @@ class RealVideoCVPipeline:
                 self._stop_reader()
                 raise RuntimeError("No readable video source")
             t_decode0 = time.perf_counter() if collect_perf else 0.0
+            tracking_frame = None
             if self.pending_frame is not None:
                 frame = self.pending_frame
                 self.pending_frame = None
@@ -1082,7 +1096,9 @@ class RealVideoCVPipeline:
                     self._start_reader()
             else:
                 if self._frame_queue is not None:
-                    ok, frame = self._frame_queue.get(timeout=5.0)
+                    ok, frame, tracking_frame = self._frame_queue.get(timeout=5.0)
+                    if self.aerial_person_detector is None:
+                        tracking_frame = None
                 else:
                     ok, frame = self.cap.read()
                     self._start_reader()
@@ -1115,12 +1131,9 @@ class RealVideoCVPipeline:
                 self._cached_flow is None or (self.frame_index - 1) % 3 == 0
             )
             h, w = frame.shape[:2]
-            longest = max(h, w)
-            tracking_frame = None
             t_track_resize0 = time.perf_counter() if collect_perf else 0.0
-            if self.aerial_person_detector is not None and (w >= 1708 or h >= 960):
-                scale = min(.5, 960.0 / longest)
-                tracking_frame = cv2.resize(frame, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+            if tracking_frame is None and self.aerial_person_detector is not None and (w >= 1708 or h >= 960):
+                tracking_frame = _tracking_image(frame)
             if collect_perf:
                 stage_timings["tracking_resize_ms"] = (time.perf_counter() - t_track_resize0) * 1000.0
             preview_timing = {} if collect_perf else None

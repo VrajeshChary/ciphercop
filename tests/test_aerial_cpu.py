@@ -5,8 +5,25 @@ import pytest
 import torch
 from ultralytics.engine.results import Results
 
-from backend.edge_pipeline import RealVideoCVPipeline
+from backend.edge_pipeline import RealVideoCVPipeline, _tracking_image
 from backend.aerial_detector import AerialPersonDetector
+
+
+def test_uhd_reader_prefetches_tracking_pixels_in_frame_order(tmp_path):
+    pipe = RealVideoCVPipeline(str(tmp_path / "missing.mp4"), str(tmp_path / "missing.pt"))
+    pipe.aerial_person_detector = object()
+    frame = np.zeros((1600, 3200, 3), dtype=np.uint8)
+    frame[:, 700:920] = (32, 107, 240)
+    pipe.cap = Mock()
+    pipe.cap.read.side_effect = [(True, frame), (False, None)]
+    pipe._start_reader()
+    try:
+        ok, original, tracking = pipe._frame_queue.get(timeout=5)
+        assert ok and original is frame
+        np.testing.assert_array_equal(tracking, _tracking_image(original))
+        assert pipe._frame_queue.get(timeout=5) == (False, None, None)
+    finally:
+        pipe.close()
 
 
 def test_box_decoder_replacement_preserves_weighted_distances():

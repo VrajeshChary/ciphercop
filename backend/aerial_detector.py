@@ -274,12 +274,15 @@ class AerialPersonDetector:
         duplicates = (box_iou(boxes, fresh) >= .45).any(axis=1)
         return ~(inside.any(axis=1) | duplicates)
 
-    def _select_tiled(self, rows, crops, gray):
+    def _select_tiled(self, rows, crops, gray, motion=None):
         if self.gray is None or not (len(self.previous) + len(self.cars)):
             return self.select(rows, gray)
         # These are current-frame, patch-checked boxes from the band that
         # will receive fresh inference on the next detector pass.
-        self.verify_motion(gray)
+        if motion is None:
+            self.verify_motion(gray)
+        else:
+            self._apply_motion(gray, *motion)
         hold = self._uncovered(self.previous, crops, rows[rows[:, 5] < 2])
         hold_cars = self._uncovered(self.cars, crops, rows[rows[:, 5] == 3])
         people, accepted, adjustment = self.previous[hold], self.accepted[hold], self.adjustment[hold]
@@ -391,20 +394,22 @@ class AerialPersonDetector:
         people[:, 5] = 0
         return np.concatenate((people[self.accepted], cars))
 
-    def verify_motion(self, gray):
-        rows = np.concatenate((self.previous, self.cars))
-        motion, _ = backward_motion(self.gray, gray, rows, measure_camera=False, scale=self.flow_scale)
+    @staticmethod
+    def _measure_motion(previous_gray, gray, rows, before, scale):
+        motion, _ = backward_motion(previous_gray, gray, rows, measure_camera=False, scale=scale)
         moved = rows.copy()
         moved[:, :4] += np.tile(motion, (1, 2))
-        before = self.previous_patches
         if before is None:
-            before = patch_samples(self.gray, rows, scale=self.flow_scale)
-        after = patch_samples(gray, moved, scale=self.flow_scale)
+            before = patch_samples(previous_gray, rows, scale=scale)
+        after = patch_samples(gray, moved, scale=scale)
         norm = np.sqrt((before * before).sum(axis=1) * (after * after).sum(axis=1))
         verified = (before * after).sum(axis=1) >= .55 * np.maximum(1, norm)
         # A box that leaves the image cannot use replicated border pixels as evidence.
-        centers = (moved[:, :2] + moved[:, 2:4]) * (0.5 * self.flow_scale)
+        centers = (moved[:, :2] + moved[:, 2:4]) * (0.5 * scale)
         verified &= ((centers >= 0) & (centers < gray.shape[::-1])).all(axis=1)
+        return moved, after, verified
+
+    def _apply_motion(self, gray, moved, after, verified):
         self.previous_patches = after[verified]
         count = len(self.previous)
         valid_people = verified[:count]
@@ -414,9 +419,14 @@ class AerialPersonDetector:
         self.adjustment = self.adjustment[valid_people]
         self.cars = moved[count:][verified[count:]]
         self.gray = gray
+
+    def verify_motion(self, gray):
+        rows = np.concatenate((self.previous, self.cars))
+        motion = self._measure_motion(self.gray, gray, rows, self.previous_patches, self.flow_scale)
+        self._apply_motion(gray, *motion)
         return self._tracked_rows()
 
-    def detect(self, frame, *, tracking_frame=None):
+    def detect(self, frame, *, tracking_frame=None, motion_worker=None):
         flow_scale = min(.5, 960.0 / max(frame.shape[:2]))
         tracking_image = tracking_frame if tracking_frame is not None else cv2.resize(
             frame, None, fx=flow_scale, fy=flow_scale, interpolation=cv2.INTER_AREA
@@ -435,8 +445,15 @@ class AerialPersonDetector:
             return self.verify_motion(gray)
         self.rider_boxes = None
         if self.tiled:
+            motion = None
+            if motion_worker is not None and self.gray is not None and (len(self.previous) + len(self.cars)):
+                # Regular tiles read the previous tracks. Measure their motion
+                # in parallel, then publish the resulting state after detection.
+                previous_rows = np.concatenate((self.previous, self.cars))
+                motion = motion_worker.submit(self._measure_motion, self.gray, gray, previous_rows,
+                                              self.previous_patches, self.flow_scale)
             rows, crops = self._tiled_proposals(frame)
-            selected = self._select_tiled(rows, crops, gray)
+            selected = self._select_tiled(rows, crops, gray, motion.result() if motion is not None else None)
         else:
             selected = self.select(self.proposals(frame), gray)
         self.mirror = not self.mirror

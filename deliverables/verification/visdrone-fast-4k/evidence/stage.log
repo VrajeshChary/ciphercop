@@ -1,0 +1,5 @@
+0 2297.691700001451
+15 195.6389000006311
+30 223.45079999649897
+{'decode_ms': (16.15, 0.02, np.float64(68.42)), 'tracking_resize_ms': (0.0, 0.0, np.float64(0.0)), 'inference_ms': (74.72, 8.02, np.float64(233.98)), 'preview_wait_ms': (0.86, 0.02, np.float64(2.73)), 'preview_resize_ms': (6.13, 5.38, np.float64(11.99)), 'farneback_flow_ms': (13.93, 0.0, np.float64(48.96)), 'tracking_qg_reid_ms': (2.46, 2.29, np.float64(4.79)), 'privacy_blur_ms': (0.09, 0.08, np.float64(0.13)), 'hud_overlay_ms': (4.04, 3.63, np.float64(10.51))}
+{'detector': (261.91, 254.73, np.float64(362.67)), 'optical_flow_and_patch_check': (17.02, 12.07, np.float64(31.68))}
