@@ -7,17 +7,28 @@ import {
   MapPin,
   Clock,
   Shield,
-  CheckCircle2
+  CheckCircle2,
+  Loader2
 } from 'lucide-react';
 
 interface Props {
   alerts: HitlAlert[];
-  onTakeAction: (alertId: string, action: 'CONFIRM' | 'DISMISS', notes: string) => void;
+  onTakeAction: (alertId: string, action: 'CONFIRM' | 'DISMISS', notes: string) => Promise<void> | void;
 }
 
 export const IncidentReviewView: React.FC<Props> = ({ alerts, onTakeAction }) => {
   const [actionNotes, setActionNotes] = useState<{ [key: string]: string }>({});
+  const [actingAlertId, setActingAlertId] = useState<string | null>(null);
   const [filter, setFilter] = useState<'ALL' | 'PENDING' | 'RESOLVED'>('ALL');
+
+  const handleActionClick = async (alertId: string, action: 'CONFIRM' | 'DISMISS') => {
+    setActingAlertId(alertId);
+    try {
+      await onTakeAction(alertId, action, actionNotes[alertId] || '');
+    } finally {
+      setActingAlertId(null);
+    }
+  };
 
   const filteredAlerts = alerts.filter(a => {
     if (filter === 'PENDING') return a.status === 'PENDING_CONFIRMATION';
@@ -165,15 +176,17 @@ export const IncidentReviewView: React.FC<Props> = ({ alerts, onTakeAction }) =>
                     />
                     <div className="flex items-center gap-2">
                       <button
-                        onClick={() => onTakeAction(alert.alert_id, 'CONFIRM', actionNotes[alert.alert_id] || '')}
-                        className="flex-1 sm:flex-initial flex items-center justify-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-md text-xs font-semibold shadow-sm transition-colors"
+                        onClick={() => handleActionClick(alert.alert_id, 'CONFIRM')}
+                        disabled={actingAlertId === alert.alert_id}
+                        className="flex-1 sm:flex-initial flex items-center justify-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-md text-xs font-semibold shadow-sm transition-colors disabled:opacity-50"
                       >
-                        <CheckCircle className="w-4 h-4" />
+                        {actingAlertId === alert.alert_id ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle className="w-4 h-4" />}
                         <span>Confirm alert</span>
                       </button>
                       <button
-                        onClick={() => onTakeAction(alert.alert_id, 'DISMISS', actionNotes[alert.alert_id] || '')}
-                        className="flex-1 sm:flex-initial flex items-center justify-center gap-1.5 px-3 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 rounded-md text-xs font-medium transition-colors"
+                        onClick={() => handleActionClick(alert.alert_id, 'DISMISS')}
+                        disabled={actingAlertId === alert.alert_id}
+                        className="flex-1 sm:flex-initial flex items-center justify-center gap-1.5 px-3 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 rounded-md text-xs font-medium transition-colors disabled:opacity-50"
                       >
                         <XCircle className="w-4 h-4" />
                         <span>Dismiss</span>

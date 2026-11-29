@@ -187,6 +187,16 @@ def action_alert(mission_id: str, alert_id: str, payload: AlertActionRequest, us
     target_alert["action_taken_by"] = f"{user['full_name']} ({user['designation']})"
     target_alert["action_timestamp"] = datetime.now(timezone.utc).isoformat()
     db.save_alert(mission_id, target_alert)
+    db.log_hitl_action(
+        mission_id=mission_id,
+        alert_id=alert_id,
+        action=payload.action.upper(),
+        status=status_mapped,
+        officer_id=user.get("username", "operator"),
+        officer_notes=payload.officer_notes,
+        action_timestamp=target_alert["action_timestamp"],
+        payload=target_alert,
+    )
     audit_logger.info(
         "HITL_ACTION mission=%s alert=%s action=%s officer=%s",
         mission_id,
@@ -206,9 +216,11 @@ def action_alert(mission_id: str, alert_id: str, payload: AlertActionRequest, us
 def dispatch_cap_alert(alert_id: str, payload: Optional[CapDispatchRequest] = Body(default=None)):
     validate_safe_id(alert_id, "alert_id")
     target_alert = None
-    for mission_alerts in get_hitl_alerts().values():
+    target_mission_id = None
+    for m_id, mission_alerts in get_hitl_alerts().items():
         target_alert = next((a for a in mission_alerts if a["alert_id"] == alert_id), None)
         if target_alert:
+            target_mission_id = target_alert.get("mission_id") or m_id
             break
     if not target_alert:
         raise HTTPException(status_code=404, detail="Alert not found")
@@ -220,6 +232,18 @@ def dispatch_cap_alert(alert_id: str, payload: Optional[CapDispatchRequest] = Bo
     stream_state["active_dispatch_route"] = unit_assignment
     target_alert["cap_dispatch"] = cap_json
     target_alert["cap_xml"] = cap_xml
+    if target_mission_id and target_mission_id in missions:
+        db.save_alert(target_mission_id, target_alert)
+        db.log_hitl_action(
+            mission_id=target_mission_id,
+            alert_id=alert_id,
+            action="CAP_DISPATCH",
+            status=str(target_alert.get("status", "OFFICER_CONFIRMED")),
+            officer_id=str(target_alert.get("action_taken_by", "operator")),
+            officer_notes=f"Unit {unit_assignment['assigned_unit']} ({', '.join(resolved_agencies)})",
+            action_timestamp=datetime.now(timezone.utc).isoformat(),
+            payload={"assigned_unit": unit_assignment["assigned_unit"], "maoc_agencies": resolved_agencies},
+        )
     audit_logger.info(
         "CAP_DISPATCH alert=%s unit=%s distance_m=%s eta_sec=%s agencies=%s",
         alert_id,

@@ -37,8 +37,27 @@ jobs:
       - run: npm run lint
       - run: npm run build
 
+  ci-security-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check for tracked .env, runtime junk, or secret files
+        run: |
+          if git ls-files | grep -E '(^|/)\.env(\.|$)' | grep -v '\.env\.example$'; then
+            echo "ERROR: .env file is tracked in git!"
+            exit 1
+          fi
+          if git ls-files | grep -E '^backend/(media/uploads|evidence_storage|logs)/'; then
+            echo "ERROR: Runtime upload/storage/log files are tracked in git!"
+            exit 1
+          fi
+          if git grep -nE 'AKIA[0-9A-Z]{16}|-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----' -- ':!.github/workflows/*'; then
+            echo "ERROR: Potential hardcoded secret detected!"
+            exit 1
+          fi
+
   publish-ghcr:
-    needs: [ ci-backend-test, ci-frontend-build ]
+    needs: [ ci-backend-test, ci-frontend-build, ci-security-scan ]
     runs-on: ubuntu-latest
     permissions:
       contents: read

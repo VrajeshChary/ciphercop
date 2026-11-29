@@ -25,7 +25,11 @@ backend/media/uploads/
 backend/evidence_storage/
 backend/logs/
 *.db
+*.db-wal
+*.db-shm
 *.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
 .env
 .env.*
 !.env.example

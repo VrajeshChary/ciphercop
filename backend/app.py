@@ -121,15 +121,18 @@ def _dir_size_bytes(path: str) -> int:
 
 @app.get("/healthz", tags=["system"], response_model=HealthzResponse, summary="Gateway health & detector backend check")
 def healthz():
+    db_health = db.get_health_details()
     return {
-        "status": "ok",
+        "status": "ok" if db_health["db_status"] == "ok" else "degraded",
         "service": "GarudaSense Command Gateway",
         "compliance": "Bharatiya Sakshya Adhiniyam, 2023 (Section 63(4))",
         "cv_detector_backend": cv_pipeline.detector_backend,
         "active_video": stream_state["active_video"],
         "uptime_seconds": round(time.monotonic() - PROCESS_START_MONOTONIC, 2),
         "active_ws_clients": int(stream_state.get("active_ws_clients", 0)),
-        "sqlite_status": db.health_check(),
+        "sqlite_status": db_health["sqlite_status"],
+        "db_status": db_health["db_status"],
+        "db_row_counts": db_health["row_counts"],
         "timestamp_utc": datetime.now(timezone.utc).isoformat(),
     }
 
@@ -139,8 +142,9 @@ def system_metrics():
     active_vault = get_vault()
     buf_count = len(active_vault.ring_buffer)
     buf_cap = active_vault.max_frames or 450
+    db_health = db.get_health_details()
     return {
-        "status": "ok",
+        "status": "ok" if db_health["db_status"] == "ok" else "degraded",
         "uptime_seconds": round(time.monotonic() - PROCESS_START_MONOTONIC, 2),
         "active_ws_clients": int(stream_state.get("active_ws_clients", 0)),
         "pipeline_fps": round(float(stream_state.get("last_fps", 0.0)), 2),
@@ -148,7 +152,9 @@ def system_metrics():
         "ram_buffer_capacity": buf_cap,
         "ram_buffer_utilization_pct": round((buf_count / max(1, buf_cap)) * 100.0, 1),
         "evidence_storage_bytes": _dir_size_bytes(active_vault.storage_dir),
-        "sqlite_status": db.health_check(),
+        "sqlite_status": db_health["sqlite_status"],
+        "db_status": db_health["db_status"],
+        "db_row_counts": db_health["row_counts"],
         "last_error_utc": stream_state.get("last_error_utc"),
         "cv_detector_backend": cv_pipeline.detector_backend,
         "active_video": stream_state["active_video"],

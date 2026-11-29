@@ -5,11 +5,11 @@ import json
 import re
 import sqlite3
 import tempfile
-from contextlib import closing
+from contextlib import contextmanager
 from threading import Lock
 from collections import deque
 from datetime import datetime, timezone
-from typing import BinaryIO, Dict, List, Optional, Any
+from typing import BinaryIO, Dict, Iterator, List, Optional, Any
 
 class BSA2023EvidenceVault:
     """Persist bundle digests and unsigned integrity manifests for later comparison."""
@@ -29,9 +29,29 @@ class BSA2023EvidenceVault:
         self.storage_dir = storage_dir
         os.makedirs(self.storage_dir, exist_ok=True)
         self.registry_path = os.path.join(self.storage_dir, "sealed_manifests.sqlite3")
-        with closing(sqlite3.connect(self.registry_path)) as registry:
+        with self._connect_registry() as registry:
+            registry.execute("PRAGMA journal_mode=WAL;")
+            registry.execute("PRAGMA synchronous=NORMAL;")
+        with self._connect_registry(write=True) as registry:
             registry.execute("CREATE TABLE IF NOT EXISTS records (id TEXT UNIQUE COLLATE NOCASE, manifest TEXT NOT NULL)")
-            registry.commit()
+
+    @contextmanager
+    def _connect_registry(self, write: bool = False) -> Iterator[sqlite3.Connection]:
+        registry = sqlite3.connect(self.registry_path, timeout=30.0, isolation_level=None)
+        try:
+            registry.execute("PRAGMA foreign_keys=ON;")
+            registry.execute("PRAGMA busy_timeout=30000;")
+            if write:
+                registry.execute("BEGIN IMMEDIATE")
+            yield registry
+            if write and registry.in_transaction:
+                registry.execute("COMMIT")
+        except Exception:
+            if write and registry.in_transaction:
+                registry.execute("ROLLBACK")
+            raise
+        finally:
+            registry.close()
 
     def ingest_frame_bytes(self, frame_seq: int, raw_bytes: bytes, metadata: Optional[Dict] = None) -> str:
         """
@@ -61,8 +81,7 @@ class BSA2023EvidenceVault:
         with self.buffer_lock:
             frames = list(self.ring_buffer)
 
-        with closing(sqlite3.connect(self.registry_path, timeout=30)) as registry:
-            registry.execute("BEGIN IMMEDIATE")
+        with self._connect_registry(write=True) as registry:
             if registry.execute("SELECT 1 FROM records WHERE id=?", (evidence_id,)).fetchone() or os.path.exists(
                 os.path.join(self.storage_dir, f"{evidence_id}_original.bin")
             ):
@@ -109,10 +128,8 @@ class BSA2023EvidenceVault:
                     "storage_files": {"original_file": os.path.basename(path)},
                 }
                 registry.execute("INSERT INTO records VALUES (?, ?)", (evidence_id, json.dumps(record)))
-                registry.commit()
             except Exception:
-                registry.rollback()
-                if path is not None:
+                if path is not None and os.path.exists(path):
                     os.unlink(path)
                 raise
         return record
@@ -183,7 +200,7 @@ class BSA2023EvidenceVault:
             return self.verify_stream(evidence_id, source, os.path.basename(path))
 
     def get_sealed_certificate(self, evidence_id: str) -> Optional[Dict[str, Any]]:
-        with closing(sqlite3.connect(self.registry_path)) as registry:
+        with self._connect_registry() as registry:
             row = registry.execute("SELECT manifest FROM records WHERE id=?", (evidence_id,)).fetchone()
         return json.loads(row[0]) if row else None
 
@@ -194,6 +211,6 @@ class BSA2023EvidenceVault:
         return None
 
     def get_all_sealed_evidence(self) -> List[Dict[str, Any]]:
-        with closing(sqlite3.connect(self.registry_path)) as registry:
-            rows = registry.execute("SELECT manifest FROM records ORDER BY rowid")
+        with self._connect_registry() as registry:
+            rows = registry.execute("SELECT manifest FROM records ORDER BY rowid").fetchall()
             return [json.loads(row[0]) for row in rows]

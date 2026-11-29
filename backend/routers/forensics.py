@@ -30,7 +30,8 @@ def seal_evidence(request: Request, mission_id: str, evidence_id: str, notes: st
             officer_id=user.get("username", ""),
             notes=notes,
         )
-        db.save_sealed_record(cert)
+        bundle_path = os.path.join(vault.storage_dir, cert["storage_files"]["original_file"])
+        db.save_sealed_record(cert, file_path=bundle_path)
         if HAS_REPORTLAB:
             pdf_path = os.path.join(vault.storage_dir, f"{evidence_id}_BSA63.pdf")
             generate_bsa63_pdf(cert, pdf_path)

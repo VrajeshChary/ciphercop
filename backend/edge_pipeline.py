@@ -574,17 +574,24 @@ class RealVideoCVPipeline:
         with self.lock:
             if timeout_sec is not None:
                 result_box: Dict[str, Any] = {}
+                abandoned = threading.Event()
 
                 def _worker():
                     try:
-                        result_box["value"] = _try_open()
+                        cap_cand, frame0 = _try_open()
+                        if abandoned.is_set():
+                            cap_cand.release()
+                            return
+                        result_box["value"] = (cap_cand, frame0)
                     except Exception as exc:
-                        result_box["error"] = exc
+                        if not abandoned.is_set():
+                            result_box["error"] = exc
 
                 t = threading.Thread(target=_worker, daemon=True)
                 t.start()
                 t.join(timeout=timeout_sec)
                 if t.is_alive():
+                    abandoned.set()
                     raise TimeoutError(f"Live source timed out after {timeout_sec:.1f}s")
                 if "error" in result_box:
                     raise result_box["error"]

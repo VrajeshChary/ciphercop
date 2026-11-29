@@ -1,10 +1,12 @@
 import React, { useState } from 'react';
 import { WatchlistTarget } from '../types';
+import { errorMessage } from '../utils/apiError';
 import {
   UserPlus,
   User,
   Search,
-  X
+  X,
+  Loader2
 } from 'lucide-react';
 
 interface Props {
@@ -25,10 +27,12 @@ export const WatchlistDirectoryView: React.FC<Props> = ({ watchlist, onAddTarget
   const [firRef, setFirRef] = useState('');
   const [targetPhoto, setTargetPhoto] = useState<File | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSubmitError(null);
+    setIsSubmitting(true);
     const fd = new FormData();
     fd.append('target_id', targetId || `TRK-0${watchlist.length + 1}`);
     fd.append('target_name', targetName);
@@ -45,8 +49,10 @@ export const WatchlistDirectoryView: React.FC<Props> = ({ watchlist, onAddTarget
       setTargetId('');
       setTargetName('');
       setTargetPhoto(null);
-    } catch (err: any) {
-      setSubmitError(err?.message || 'Could not register this entry.');
+    } catch (err: unknown) {
+      setSubmitError(errorMessage(err, 'Could not register this entry.'));
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -253,9 +259,11 @@ export const WatchlistDirectoryView: React.FC<Props> = ({ watchlist, onAddTarget
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-md font-semibold shadow-sm transition-colors"
+                  disabled={isSubmitting}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-md font-semibold shadow-sm transition-colors disabled:opacity-50"
                 >
-                  Save and Register Target
+                  {isSubmitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>{isSubmitting ? 'Registering...' : 'Save and Register Target'}</span>
                 </button>
               </div>
             </form>

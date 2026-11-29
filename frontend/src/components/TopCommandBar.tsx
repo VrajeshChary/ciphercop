@@ -1,9 +1,11 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { extractApiError, errorMessage } from '../utils/apiError';
 import {
   Shield,
   Wifi,
   WifiOff,
   Lock,
+  Loader2,
   FileCheck,
   AlertTriangle,
   UserPlus,
@@ -26,6 +28,8 @@ interface Props {
   bandwidthKbps: number | null;
   ringBufferCount: number;
   lowBwMode: boolean;
+  isSealing?: boolean;
+  isResetting?: boolean;
   onToggleLowBw: () => void;
   onOpenSealModal: () => void;
   activeTab: 'operations' | 'alerts' | 'vault' | 'watchlist';
@@ -44,6 +48,8 @@ export const TopCommandBar: React.FC<Props> = ({
   bandwidthKbps,
   ringBufferCount,
   lowBwMode,
+  isSealing = false,
+  isResetting = false,
   onToggleLowBw,
   onOpenSealModal,
   activeTab,
@@ -69,37 +75,44 @@ export const TopCommandBar: React.FC<Props> = ({
   const handleToggleFlowOverlay = useCallback(async () => {
     try {
       const res = await fetch('/api/v1/media/flow_overlay', { method: 'POST' });
-      if (res.ok) {
-        const data = await res.json();
-        setFlowOverlayEnabled(Boolean(data.show_flow_overlay));
+      if (!res.ok) {
+        throw new Error(await extractApiError(res, 'Could not toggle optical-flow overlay'));
       }
-    } catch {
-      // ignore
+      const data = await res.json();
+      setFlowOverlayEnabled(Boolean(data.show_flow_overlay));
+    } catch (err: unknown) {
+      onNotify?.('error', errorMessage(err, 'Could not toggle optical-flow overlay'));
     }
-  }, []);
+  }, [onNotify]);
 
   const handleVisionModeChange = useCallback(async (mode: 'rgb' | 'low_light_clahe' | 'thermal_lut') => {
+    const prev = visionMode;
     setVisionMode(mode);
     try {
       const fd = new FormData();
       fd.append('vision_mode', mode);
-      await fetch('/api/v1/media/vision_mode', { method: 'POST', body: fd });
-    } catch {
-      // ignore
+      const res = await fetch('/api/v1/media/vision_mode', { method: 'POST', body: fd });
+      if (!res.ok) {
+        throw new Error(await extractApiError(res, 'Could not change vision mode'));
+      }
+    } catch (err: unknown) {
+      setVisionMode(prev);
+      onNotify?.('error', errorMessage(err, 'Could not change vision mode'));
     }
-  }, []);
+  }, [visionMode, onNotify]);
 
   const handleToggleGeofence = useCallback(async () => {
     try {
       const res = await fetch('/api/v1/media/geofence', { method: 'POST' });
-      if (res.ok) {
-        const data = await res.json();
-        setGeofenceEnabled(Boolean(data.geofence_enabled));
+      if (!res.ok) {
+        throw new Error(await extractApiError(res, 'Could not toggle geofence'));
       }
-    } catch {
-      // ignore
+      const data = await res.json();
+      setGeofenceEnabled(Boolean(data.geofence_enabled));
+    } catch (err: unknown) {
+      onNotify?.('error', errorMessage(err, 'Could not toggle geofence'));
     }
-  }, []);
+  }, [onNotify]);
 
   // Fetch media sources
   const fetchSources = useCallback(async () => {
@@ -152,14 +165,17 @@ export const TopCommandBar: React.FC<Props> = ({
         const next = order[(order.indexOf(visionMode) + 1) % order.length];
         handleVisionModeChange(next);
       } else if (key === 'r') {
-        onResetDemo?.();
+        if (!isResetting) {
+          setGeofenceEnabled(false);
+          onResetDemo?.();
+        }
       } else if (key === 'm') {
         setShowMetricsModal(prev => !prev);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [visionMode, onToggleLowBw, onResetDemo, handleToggleFlowOverlay, handleToggleGeofence, handleVisionModeChange]);
+  }, [visionMode, isResetting, onToggleLowBw, onResetDemo, handleToggleFlowOverlay, handleToggleGeofence, handleVisionModeChange]);
 
   const handleSelectLiveSource = async (liveTarget: string) => {
     setSourceError('');
@@ -208,11 +224,15 @@ export const TopCommandBar: React.FC<Props> = ({
         method: 'POST',
         body: fd
       });
-      if (!res.ok) throw new Error();
+      if (!res.ok) {
+        throw new Error(await extractApiError(res, 'Could not select this video.'));
+      }
       await fetchSources();
       onSourceChanged?.();
-    } catch {
-      setSourceError('Could not select this video.');
+    } catch (err: unknown) {
+      const msg = errorMessage(err, 'Could not select this video.');
+      setSourceError('Source unavailable');
+      onNotify?.('error', msg);
     }
   };
 
@@ -229,11 +249,17 @@ export const TopCommandBar: React.FC<Props> = ({
         body: fd
       });
       if (res.ok) {
+        const data = await res.json().catch(() => ({}));
         await fetchSources();
         onSourceChanged?.();
-      } else throw new Error();
-    } catch {
-      setSourceError('Video upload failed.');
+        onNotify?.('success', `Uploaded ${data.filename || file.name}`);
+      } else {
+        throw new Error(await extractApiError(res, 'Video upload failed.'));
+      }
+    } catch (err: unknown) {
+      const msg = errorMessage(err, 'Video upload failed.');
+      setSourceError('Upload failed');
+      onNotify?.('error', msg);
     } finally {
       setIsUploading(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
@@ -388,11 +414,16 @@ export const TopCommandBar: React.FC<Props> = ({
 
           {onResetDemo && (
             <button
-              onClick={onResetDemo}
-              className="px-1.5 py-1 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-[11px] font-medium transition-colors"
+              onClick={() => {
+                setGeofenceEnabled(false);
+                onResetDemo();
+              }}
+              disabled={isResetting}
+              className="px-1.5 py-1 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-[11px] font-medium transition-colors disabled:opacity-50 flex items-center gap-1"
               title="1-Click Demo Reset (Shortcut: R)"
             >
-              Reset (R)
+              {isResetting && <Loader2 className="w-3 h-3 animate-spin" />}
+              <span>{isResetting ? 'Resetting...' : 'Reset (R)'}</span>
             </button>
           )}
 
@@ -420,10 +451,11 @@ export const TopCommandBar: React.FC<Props> = ({
 
           <button
             onClick={onOpenSealModal}
-            className="flex items-center gap-1 px-2.5 py-1 rounded-md bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-medium shadow-xs transition-colors"
+            disabled={isSealing}
+            className="flex items-center gap-1 px-2.5 py-1 rounded-md bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-medium shadow-xs transition-colors disabled:opacity-50"
           >
-            <Lock className="w-3 h-3" />
-            <span>Seal</span>
+            {isSealing ? <Loader2 className="w-3 h-3 animate-spin" /> : <Lock className="w-3 h-3" />}
+            <span>{isSealing ? 'Sealing...' : 'Seal'}</span>
           </button>
         </div>
       </div>

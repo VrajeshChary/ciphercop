@@ -35,6 +35,7 @@ export const GeospatialMap: React.FC<Props> = ({ currentFrame }) => {
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<Map | null>(null);
   const droneMarkerRef = useRef<Marker | null>(null);
+  const staticMarkersRef = useRef<Marker[]>([]);
   const lastMapUpdateRef = useRef<number>(0);
   const trailingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const latestFrameRef = useRef<LiveTelemetryFrame | null>(currentFrame);
@@ -136,8 +137,10 @@ export const GeospatialMap: React.FC<Props> = ({ currentFrame }) => {
         bearing: 0,
         attributionControl: false,
       });
-    } catch (err: any) {
-      const msg = err?.message || 'WebGL context could not be initialized for offline vector map.';
+    } catch (err: unknown) {
+      const msg = err instanceof Error && err.message
+        ? err.message
+        : 'WebGL context could not be initialized for offline vector map.';
       queueMicrotask(() => setMapError(msg));
       return;
     }
@@ -248,9 +251,10 @@ export const GeospatialMap: React.FC<Props> = ({ currentFrame }) => {
             </div>
           `;
         }
-        new Marker({ element: lmEl, anchor: lm.role === 'hub' ? 'left' : 'center' })
+        const lmMarker = new Marker({ element: lmEl, anchor: lm.role === 'hub' ? 'left' : 'center' })
           .setLngLat(lm.coordinates)
           .addTo(map);
+        staticMarkersRef.current.push(lmMarker);
       });
 
       // 5. Calibrated Dial-112 Responder Units (Always visible on startup)
@@ -265,9 +269,10 @@ export const GeospatialMap: React.FC<Props> = ({ currentFrame }) => {
             ${unit.unit_id}
           </div>
         `;
-        new Marker({ element: uEl, anchor: 'center' })
+        const uMarker = new Marker({ element: uEl, anchor: 'center' })
           .setLngLat(unit.coordinates)
           .addTo(map);
+        staticMarkersRef.current.push(uMarker);
       });
 
       // 6. Custom UAV Marker Element (shown once live drone coordinates arrive)
@@ -297,9 +302,12 @@ export const GeospatialMap: React.FC<Props> = ({ currentFrame }) => {
         clearTimeout(trailingTimerRef.current);
         trailingTimerRef.current = null;
       }
+      staticMarkersRef.current.forEach((m) => m.remove());
+      staticMarkersRef.current = [];
+      droneMarkerRef.current?.remove();
+      droneMarkerRef.current = null;
       map.remove();
       mapRef.current = null;
-      droneMarkerRef.current = null;
     };
   }, []);
 

@@ -4,6 +4,7 @@ import {
   SealedCertificate,
   WatchlistTarget
 } from '../types';
+import { extractApiError, errorMessage } from '../utils/apiError';
 import {
   AlertTriangle,
   CheckCircle,
@@ -19,7 +20,7 @@ import {
 
 interface Props {
   alerts: HitlAlert[];
-  onTakeAction: (alertId: string, action: 'CONFIRM' | 'DISMISS', notes: string) => void;
+  onTakeAction: (alertId: string, action: 'CONFIRM' | 'DISMISS', notes: string) => Promise<void> | void;
   sealedEvidence: SealedCertificate | null;
   onSealBuffer: () => void;
   isSealing: boolean;
@@ -53,10 +54,12 @@ export const ForensicsDrawer: React.FC<Props> = ({
     [key: string]: { cap_json: any; xml_download_url: string; assigned_unit?: string; distance_m?: number; eta_sec?: number };
   }>({});
   const [dispatchingId, setDispatchingId] = useState<string | null>(null);
+  const [actingAlertId, setActingAlertId] = useState<string | null>(null);
   const [handoverId, setHandoverId] = useState<string | null>(null);
   const [isPurging, setIsPurging] = useState(false);
   const [isExportingAar, setIsExportingAar] = useState(false);
-  const [dispatchError, setDispatchError] = useState<string>('');
+  const [isRegistering, setIsRegistering] = useState(false);
+  const [dispatchErrors, setDispatchErrors] = useState<Record<string, string>>({});
   const [selectedAgencies, setSelectedAgencies] = useState<{ [key: string]: string[] }>({});
 
   const MAOC_AGENCIES = [
@@ -86,9 +89,22 @@ export const ForensicsDrawer: React.FC<Props> = ({
     }));
   };
 
+  const handleAlertActionClick = async (alertId: string, action: 'CONFIRM' | 'DISMISS') => {
+    setActingAlertId(alertId);
+    try {
+      await onTakeAction(alertId, action, actionNotes[alertId] || '');
+    } finally {
+      setActingAlertId(null);
+    }
+  };
+
   const handleDispatchCap = async (alert: HitlAlert) => {
     const alertId = alert.alert_id;
-    setDispatchError('');
+    setDispatchErrors(prev => {
+      const next = { ...prev };
+      delete next[alertId];
+      return next;
+    });
     setDispatchingId(alertId);
     try {
       const agencies = getAgenciesForAlert(alert);
@@ -98,8 +114,7 @@ export const ForensicsDrawer: React.FC<Props> = ({
         body: JSON.stringify({ agencies }),
       });
       if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.detail || 'CAP dispatch failed');
+        throw new Error(await extractApiError(res, 'CAP dispatch failed'));
       }
       const data = await res.json();
       setCapDispatches(prev => ({
@@ -113,9 +128,9 @@ export const ForensicsDrawer: React.FC<Props> = ({
         }
       }));
       onNotify?.('success', `Dispatched ${data.assigned_unit} (ETA ${data.eta_sec}s) · MAOC: ${(data.maoc_agencies || agencies).join(', ')}`);
-    } catch (e: any) {
-      const msg = e?.message || 'CAP dispatch failed';
-      setDispatchError(msg);
+    } catch (e: unknown) {
+      const msg = errorMessage(e, 'CAP dispatch failed');
+      setDispatchErrors(prev => ({ ...prev, [alertId]: msg }));
       onNotify?.('error', msg);
     } finally {
       setDispatchingId(null);
@@ -147,8 +162,7 @@ export const ForensicsDrawer: React.FC<Props> = ({
     try {
       const res = await fetch('/api/v1/missions/M-HYD-2026-01/aar.pdf');
       if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.detail || 'AAR export failed');
+        throw new Error(await extractApiError(res, 'AAR export failed'));
       }
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
@@ -158,8 +172,8 @@ export const ForensicsDrawer: React.FC<Props> = ({
       a.click();
       URL.revokeObjectURL(url);
       onNotify?.('success', 'Mission AAR (.pdf) exported');
-    } catch (e: any) {
-      onNotify?.('error', e?.message || 'AAR export failed');
+    } catch (e: unknown) {
+      onNotify?.('error', errorMessage(e, 'AAR export failed'));
     } finally {
       setIsExportingAar(false);
     }
@@ -179,6 +193,7 @@ export const ForensicsDrawer: React.FC<Props> = ({
   const handleCreateTarget = async (e: React.FormEvent) => {
     e.preventDefault();
     setTargetError(null);
+    setIsRegistering(true);
     const fd = new FormData();
     fd.append('target_id', targetId || `TRK-0${watchlist.length + 1}`);
     fd.append('target_name', targetName);
@@ -195,8 +210,10 @@ export const ForensicsDrawer: React.FC<Props> = ({
       setTargetId('');
       setTargetName('');
       setTargetPhoto(null);
-    } catch (err: any) {
-      setTargetError(err?.message || 'Could not register this entry.');
+    } catch (err: unknown) {
+      setTargetError(errorMessage(err, 'Could not register this entry.'));
+    } finally {
+      setIsRegistering(false);
     }
   };
 
@@ -364,15 +381,17 @@ export const ForensicsDrawer: React.FC<Props> = ({
                           className="bg-[var(--color-paper-2)] border border-[var(--color-rule-2)] rounded-[var(--radius-pill)] px-2.5 py-1 text-xs text-[var(--color-ink)] placeholder-[var(--color-muted)] focus:outline-none focus:border-[var(--color-cool)] w-48"
                         />
                         <button
-                          onClick={() => onTakeAction(alert.alert_id, 'CONFIRM', actionNotes[alert.alert_id] || '')}
-                          className="flex items-center gap-1 px-3 py-1 bg-[var(--color-ok-soft)] hover:bg-[var(--color-ok)] hover:text-[var(--color-accent-ink)] text-[var(--color-ok)] border border-[var(--color-ok)] font-medium rounded-[var(--radius-pill)] transition-colors duration-150"
+                          onClick={() => handleAlertActionClick(alert.alert_id, 'CONFIRM')}
+                          disabled={actingAlertId === alert.alert_id}
+                          className="flex items-center gap-1 px-3 py-1 bg-[var(--color-ok-soft)] hover:bg-[var(--color-ok)] hover:text-[var(--color-accent-ink)] text-[var(--color-ok)] border border-[var(--color-ok)] font-medium rounded-[var(--radius-pill)] transition-colors duration-150 disabled:opacity-50"
                         >
-                          <CheckCircle className="w-3.5 h-3.5" />
+                          {actingAlertId === alert.alert_id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle className="w-3.5 h-3.5" />}
                           <span>Confirm</span>
                         </button>
                         <button
-                          onClick={() => onTakeAction(alert.alert_id, 'DISMISS', actionNotes[alert.alert_id] || '')}
-                          className="flex items-center gap-1 px-3 py-1 bg-[var(--color-paper-2)] hover:bg-[var(--color-paper)] text-[var(--color-muted)] border border-[var(--color-rule)] font-medium rounded-[var(--radius-pill)] transition-colors duration-150"
+                          onClick={() => handleAlertActionClick(alert.alert_id, 'DISMISS')}
+                          disabled={actingAlertId === alert.alert_id}
+                          className="flex items-center gap-1 px-3 py-1 bg-[var(--color-paper-2)] hover:bg-[var(--color-paper)] text-[var(--color-muted)] border border-[var(--color-rule)] font-medium rounded-[var(--radius-pill)] transition-colors duration-150 disabled:opacity-50"
                         >
                           <XCircle className="w-3.5 h-3.5" />
                           <span>Dismiss</span>
@@ -408,9 +427,9 @@ export const ForensicsDrawer: React.FC<Props> = ({
                             <button
                               onClick={() => handleDispatchCap(alert)}
                               disabled={dispatchingId === alert.alert_id}
-                              className="flex items-center gap-1 px-2.5 py-1 rounded-[var(--radius-pill)] bg-[var(--color-accent)] hover:brightness-105 text-[var(--color-accent-ink)] text-[11px] font-medium transition-colors"
+                              className="flex items-center gap-1 px-2.5 py-1 rounded-[var(--radius-pill)] bg-[var(--color-accent)] hover:brightness-105 text-[var(--color-accent-ink)] text-[11px] font-medium transition-colors disabled:opacity-50"
                             >
-                              <FileCheck className="w-3 h-3" />
+                              {dispatchingId === alert.alert_id ? <Loader2 className="w-3 h-3 animate-spin" /> : <FileCheck className="w-3 h-3" />}
                               <span>{dispatchingId === alert.alert_id ? 'Dispatching...' : 'Dispatch to Dial 112 (CAP v1.2)'}</span>
                             </button>
                             {capDispatches[alert.alert_id] && (
@@ -440,8 +459,8 @@ export const ForensicsDrawer: React.FC<Props> = ({
                         </div>
                       </div>
                     )}
-                    {dispatchError && (
-                      <div className="w-full text-[11px] text-[var(--color-bad)]">{dispatchError}</div>
+                    {dispatchErrors[alert.alert_id] && (
+                      <div className="w-full text-[11px] text-[var(--color-bad)]">{dispatchErrors[alert.alert_id]}</div>
                     )}
                   </div>
                 ))
@@ -472,9 +491,9 @@ export const ForensicsDrawer: React.FC<Props> = ({
                       <button
                         onClick={onSealBuffer}
                         disabled={isSealing}
-                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-pill)] bg-[var(--color-accent)] text-[var(--color-accent-ink)] font-medium transition-colors duration-150"
+                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-pill)] bg-[var(--color-accent)] text-[var(--color-accent-ink)] font-medium transition-colors duration-150 disabled:opacity-50"
                       >
-                        <Lock className="w-3.5 h-3.5" />
+                        {isSealing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Lock className="w-3.5 h-3.5" />}
                         <span>{isSealing ? 'Sealing...' : 'Seal 30s RAM Buffer'}</span>
                       </button>
                       <a
@@ -557,9 +576,10 @@ export const ForensicsDrawer: React.FC<Props> = ({
                     <button
                       onClick={onSealBuffer}
                       disabled={isSealing}
-                      className="px-4 py-1.5 rounded-[var(--radius-pill)] bg-[var(--color-accent)] text-[var(--color-accent-ink)] font-medium transition-colors duration-150"
+                      className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-[var(--radius-pill)] bg-[var(--color-accent)] text-[var(--color-accent-ink)] font-medium transition-colors duration-150 disabled:opacity-50"
                     >
-                      Seal 30s RAM Buffer
+                      {isSealing && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                      <span>{isSealing ? 'Sealing...' : 'Seal 30s RAM Buffer'}</span>
                     </button>
                     <button
                       onClick={onOpenTamperModal}
@@ -569,10 +589,12 @@ export const ForensicsDrawer: React.FC<Props> = ({
                     </button>
                     {onPurgeUnsealed && (
                       <button
-                        onClick={onPurgeUnsealed}
-                        className="px-4 py-1.5 rounded-[var(--radius-pill)] bg-red-50 text-red-700 border border-red-200 font-medium"
+                        onClick={handlePurgeClick}
+                        disabled={isPurging}
+                        className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-[var(--radius-pill)] bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 font-medium transition-colors duration-150 disabled:opacity-50"
                       >
-                        Purge Unsealed PII (DPDP)
+                        {isPurging && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                        <span>{isPurging ? 'Purging...' : 'Purge Unsealed PII (DPDP)'}</span>
                       </button>
                     )}
                   </div>
@@ -754,9 +776,11 @@ export const ForensicsDrawer: React.FC<Props> = ({
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-1.5 rounded-[var(--radius-pill)] bg-[var(--color-accent)] text-[var(--color-accent-ink)] font-medium"
+                  disabled={isRegistering}
+                  className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-[var(--radius-pill)] bg-[var(--color-accent)] text-[var(--color-accent-ink)] font-medium disabled:opacity-50"
                 >
-                  Save and Register Target
+                  {isRegistering && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>{isRegistering ? 'Registering...' : 'Save and Register Target'}</span>
                 </button>
               </div>
             </form>

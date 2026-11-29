@@ -465,6 +465,14 @@ def test_cap_v12_dispatch_and_unconfirmed_guard():
     unconfirmed_res = client.post(f"/api/v1/alerts/{alert_id}/dispatch_cap")
     assert unconfirmed_res.status_code == 409
 
+    # Invalid HITL action must be rejected with HTTP 422 VALIDATION_ERROR
+    bad_action = client.post(
+        f"/api/v1/missions/{mission_id}/alerts/{alert_id}/action",
+        json={"action": "IGNORE", "officer_notes": "invalid"},
+    )
+    assert bad_action.status_code == 422
+    assert bad_action.json()["error"] == "VALIDATION_ERROR"
+
     # Confirm via HITL officer action
     login_res = client.post("/api/v1/auth/login", json={"username": "operator", "password": "operator123"})
     token = login_res.json()["access_token"]
@@ -757,19 +765,31 @@ def test_alert_deduplication_10s_window():
 
 def test_dpdp_purge_unsealed_preserves_sealed(tmp_path, monkeypatch):
     from backend import app as gateway
+    from backend.db import GarudaSenseDB
+    import backend.state as state_mod
+    import backend.routers.missions as missions_mod
 
-    isolated_vault = BSA2023EvidenceVault(storage_dir=str(tmp_path))
+    isolated_db = GarudaSenseDB(db_path=str(tmp_path / "dpdp_test.db"))
+    isolated_db.save_mission({"mission_id": "M-HYD-2026-01", "zone_name": "Test Zone", "status": "REPLAY"})
+    monkeypatch.setattr(state_mod, "db", isolated_db)
+    monkeypatch.setattr(missions_mod, "db", isolated_db)
+    monkeypatch.setattr(gateway, "db", isolated_db)
+
+    isolated_vault = BSA2023EvidenceVault(storage_dir=str(tmp_path / "vault"))
     monkeypatch.setattr(gateway, "vault", isolated_vault)
     isolated_vault.ingest_frame_bytes(1, b"SEALED_EVIDENCE_BYTES")
-    isolated_vault.seal_incident("EV-DPDP-01", "M-HYD-2026-01", "operator")
+    cert = isolated_vault.seal_incident("EV-DPDP-01", "M-HYD-2026-01", "operator")
+    bundle_path = isolated_vault.get_bundle_path("EV-DPDP-01")
+    isolated_db.save_sealed_record(cert, file_path=bundle_path)
 
     # Add unsealed frames + unconfirmed and confirmed alerts
     isolated_vault.ingest_frame_bytes(2, b"UNSEALED_FRAME_A")
     isolated_vault.ingest_frame_bytes(3, b"UNSEALED_FRAME_B")
-    gateway.hitl_alerts["M-HYD-2026-01"] = [
-        {"alert_id": "ALRT-UNCONF", "status": "PENDING_CONFIRMATION", "type": "GEOFENCE_INTRUSION"},
-        {"alert_id": "ALRT-CONF", "status": "OFFICER_CONFIRMED", "type": "RED_CRUSH_WARNING"},
-    ]
+    unconfirmed = {"alert_id": "ALRT-UNCONF", "status": "PENDING_CONFIRMATION", "type": "GEOFENCE_INTRUSION"}
+    confirmed = {"alert_id": "ALRT-CONF", "status": "OFFICER_CONFIRMED", "type": "RED_CRUSH_WARNING"}
+    isolated_db.save_alert("M-HYD-2026-01", unconfirmed)
+    isolated_db.save_alert("M-HYD-2026-01", confirmed)
+    gateway.hitl_alerts["M-HYD-2026-01"] = [unconfirmed, confirmed]
 
     res = client.post("/api/v1/missions/M-HYD-2026-01/purge_unsealed")
     assert res.status_code == 200
@@ -780,11 +800,17 @@ def test_dpdp_purge_unsealed_preserves_sealed(tmp_path, monkeypatch):
     assert data["preserved_sealed_records"] == 1
     assert len(isolated_vault.ring_buffer) == 0
     assert [a["alert_id"] for a in gateway.hitl_alerts["M-HYD-2026-01"]] == ["ALRT-CONF"]
+    assert [a["alert_id"] for a in isolated_db.load_hitl_alerts().get("M-HYD-2026-01", [])] == ["ALRT-CONF"]
+    assert len(isolated_db.load_sealed_records()) == 1
+    assert isolated_db.load_sealed_records()[0]["raw_file_sha256"] == cert["raw_file_sha256"]
+    assert os.path.isfile(bundle_path)
     assert isolated_vault.verify_file_on_disk("EV-DPDP-01")["match"] is True
     client.post("/api/v1/demo/reset")
 
 
 def test_sqlite_persistence_and_consistent_error_schema(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    import sqlite3
     from backend.db import GarudaSenseDB
 
     # 1. Consistent JSON error schema across routers
@@ -798,29 +824,99 @@ def test_sqlite_persistence_and_consistent_error_schema(tmp_path):
     assert err_401.status_code == 401
     assert err_401.json()["error"] == "HTTP_401"
 
-    # 2. SQLite persistence survives reload
+    # 2. SQLite WAL mode, Foreign Key enforcement, Audit Log & Persistence survive reload
     db_file = str(tmp_path / "test_garudasense.db")
     db1 = GarudaSenseDB(db_path=db_file)
-    db1.save_mission({"mission_id": "M-PERSIST-01", "status": "ACTIVE"})
+    health = db1.get_health_details()
+    assert health["db_status"] == "ok"
+    assert health["journal_mode"] == "wal"
+    assert health["foreign_keys"] is True
+
+    # Foreign key constraint rejects orphaned sealed_evidence without a parent mission
+    with pytest.raises(sqlite3.IntegrityError):
+        db1.save_sealed_record({
+            "evidence_id": "EV-ORPHAN",
+            "mission_id": "M-DOES-NOT-EXIST",
+            "merkle_root_sha256": "b" * 64,
+            "raw_file_sha256": "a" * 64,
+            "sealed_utc": "2026-11-29T00:00:00+00:00",
+        })
+
+    db1.save_mission({"mission_id": "M-PERSIST-01", "zone_name": "Sector 4", "status": "ACTIVE", "created_at": "2026-11-29T00:00:00+00:00"})
     db1.save_alert("M-PERSIST-01", {"alert_id": "ALRT-DB-1", "status": "OFFICER_CONFIRMED"})
-    db1.save_sealed_record({"evidence_id": "EV-DB-1", "mission_id": "M-PERSIST-01", "raw_file_sha256": "a" * 64})
+    db1.log_hitl_action(
+        mission_id="M-PERSIST-01",
+        alert_id="ALRT-DB-1",
+        action="CONFIRM",
+        status="OFFICER_CONFIRMED",
+        officer_id="operator",
+        officer_notes="Verified visually",
+        action_timestamp="2026-11-29T00:05:00+00:00",
+    )
+    db1.save_sealed_record({
+        "evidence_id": "EV-DB-1",
+        "mission_id": "M-PERSIST-01",
+        "merkle_root_sha256": "c" * 64,
+        "raw_file_sha256": "a" * 64,
+        "file_path": str(tmp_path / "EV-DB-1.bin"),
+        "sealed_utc": "2026-11-29T00:06:00+00:00",
+    })
+
+    # Concurrent SQLite writes across threads must not hit 'database is locked'
+    def concurrent_write(idx: int) -> None:
+        db1.log_hitl_action(
+            mission_id="M-PERSIST-01",
+            alert_id=f"ALRT-CONC-{idx}",
+            action="CONFIRM",
+            status="OFFICER_CONFIRMED",
+            officer_id="operator",
+            officer_notes=f"Concurrent note {idx}",
+            action_timestamp="2026-11-29T00:07:00+00:00",
+        )
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(concurrent_write, range(24)))
 
     db2 = GarudaSenseDB(db_path=db_file)
     assert "M-PERSIST-01" in db2.load_missions()
     assert db2.load_hitl_alerts()["M-PERSIST-01"][0]["alert_id"] == "ALRT-DB-1"
-    assert db2.load_sealed_records()[0]["evidence_id"] == "EV-DB-1"
+    sealed_rows = db2.load_sealed_records()
+    assert sealed_rows[0]["evidence_id"] == "EV-DB-1"
+    assert sealed_rows[0]["merkle_root_sha256"] == "c" * 64
+    assert sealed_rows[0]["raw_file_sha256"] == "a" * 64
+    assert len(db2.load_hitl_audit_log("M-PERSIST-01")) == 25
+    h2 = db2.get_health_details()
+    assert h2["db_status"] == "ok"
+    assert h2["row_counts"]["missions"] == 1
+    assert h2["row_counts"]["sealed_evidence"] == 1
+    assert h2["row_counts"]["hitl_audit_log"] == 25
 
 
 def test_vault_sqlite_persistence_across_reinitialization(tmp_path):
-    v1 = BSA2023EvidenceVault(storage_dir=str(tmp_path))
+    from backend.db import GarudaSenseDB
+
+    v1 = BSA2023EvidenceVault(storage_dir=str(tmp_path / "vault"))
+    db1 = GarudaSenseDB(db_path=str(tmp_path / "persist.db"))
+    db1.save_mission({"mission_id": "M-HYD-2026-01", "status": "REPLAY"})
     v1.ingest_frame_bytes(1, b"QA_FRAME_1")
     v1.ingest_frame_bytes(2, b"QA_FRAME_2")
     cert = v1.seal_incident("EV-QA-PERSIST-01", "M-HYD-2026-01", "forensic_auditor")
+    bundle_path = v1.get_bundle_path("EV-QA-PERSIST-01")
+    db1.save_sealed_record(cert, file_path=bundle_path)
 
-    v2 = BSA2023EvidenceVault(storage_dir=str(tmp_path))
+    v2 = BSA2023EvidenceVault(storage_dir=str(tmp_path / "vault"))
+    db2 = GarudaSenseDB(db_path=str(tmp_path / "persist.db"))
+    with v2._connect_registry() as reg:
+        assert reg.execute("PRAGMA journal_mode").fetchone()[0].lower() == "wal"
     assert v2.get_sealed_certificate("EV-QA-PERSIST-01") == cert
     assert len(v2.get_all_sealed_evidence()) == 1
     assert v2.verify_file_on_disk("EV-QA-PERSIST-01")["status"] == "VERIFIED_INTACT"
+    persisted = db2.load_sealed_records()
+    assert len(persisted) == 1
+    assert persisted[0]["merkle_root_sha256"] == cert["merkle_root_sha256"]
+    assert persisted[0]["raw_file_sha256"] == cert["raw_file_sha256"]
+    assert persisted[0]["file_path"] == bundle_path
+    assert persisted[0]["sealed_utc"] == cert["sealed_utc"]
 
 
 def test_invalid_and_malformed_inputs():
@@ -877,6 +973,8 @@ def test_healthz_and_system_metrics_observability():
     assert hz_data["uptime_seconds"] >= 0
     assert isinstance(hz_data["active_ws_clients"], int)
     assert hz_data["sqlite_status"] == "ok"
+    assert hz_data["db_status"] == "ok"
+    assert set(hz_data["db_row_counts"].keys()) >= {"missions", "sealed_evidence", "hitl_audit_log", "hitl_alerts"}
 
     m = client.get("/api/v1/system/metrics")
     assert m.status_code == 200
@@ -889,6 +987,8 @@ def test_healthz_and_system_metrics_observability():
     assert isinstance(m_data["ram_buffer_utilization_pct"], (int, float))
     assert isinstance(m_data["evidence_storage_bytes"], int)
     assert m_data["sqlite_status"] == "ok"
+    assert m_data["db_status"] == "ok"
+    assert set(m_data["db_row_counts"].keys()) >= {"missions", "sealed_evidence", "hitl_audit_log", "hitl_alerts"}
 
     # Trigger an audited login and confirm rotating log file exists
     login_resp = client.post("/api/v1/auth/login", json={"username": "operator", "password": "operator123"})

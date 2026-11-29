@@ -14,6 +14,7 @@ import { EvidenceVaultView } from './components/EvidenceVaultView';
 import { WatchlistDirectoryView } from './components/WatchlistDirectoryView';
 import { TamperVerificationModal } from './components/TamperVerificationModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { extractApiError, errorMessage } from './utils/apiError';
 import { Lock, WifiOff, CheckCircle2, AlertTriangle, X } from 'lucide-react';
 
 export const App: React.FC = () => {
@@ -32,18 +33,31 @@ export const App: React.FC = () => {
   const [alerts, setAlerts] = useState<HitlAlert[]>([]);
   const [sealedEvidence, setSealedEvidence] = useState<SealedCertificate | null>(null);
   const [isSealing, setIsSealing] = useState(false);
+  const [isResetting, setIsResetting] = useState(false);
+  const [wsSessionKey, setWsSessionKey] = useState(0);
   const [isTamperModalOpen, setIsTamperModalOpen] = useState(false);
   const [watchlist, setWatchlist] = useState<WatchlistTarget[]>([]);
   const [ringBufferCount, setRingBufferCount] = useState(0);
   const [toasts, setToasts] = useState<Array<{ id: string; type: 'success' | 'error'; message: string }>>([]);
+  const toastTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
 
-  const addToast = (type: 'success' | 'error', message: string) => {
+  const addToast = useCallback((type: 'success' | 'error', message: string) => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     setToasts(prev => [...prev.slice(-3), { id, type, message }]);
-    setTimeout(() => {
+    const timer = setTimeout(() => {
+      toastTimersRef.current.delete(timer);
       setToasts(prev => prev.filter(t => t.id !== id));
-    }, 4000);
-  };
+    }, 4500);
+    toastTimersRef.current.add(timer);
+  }, []);
+
+  useEffect(() => {
+    const timers = toastTimersRef.current;
+    return () => {
+      timers.forEach(t => clearTimeout(t));
+      timers.clear();
+    };
+  }, []);
 
   const wsRef = useRef<WebSocket | null>(null);
   // 1. Fetch initial state
@@ -69,7 +83,7 @@ export const App: React.FC = () => {
           setSealedEvidence(eData[eData.length - 1]);
         }
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.warn('[InitialLoad] Notice:', err);
     }
   }, [missionId]);
@@ -92,7 +106,7 @@ export const App: React.FC = () => {
           }
         }
       })
-      .catch((err: any) => {
+      .catch((err: unknown) => {
         console.warn('[InitialLoad] Notice:', err);
       });
     return () => {
@@ -103,11 +117,25 @@ export const App: React.FC = () => {
   // 2. Setup WebSocket Live Stream
   useEffect(() => {
     let stopped = false;
-    let reconnectTimeout: ReturnType<typeof setTimeout>;
-    let meter: ReturnType<typeof setInterval>;
+    let reconnectTimeout: ReturnType<typeof setTimeout> | undefined;
+    let meter: ReturnType<typeof setInterval> | undefined;
     let backoffMs = 500;
     const encoder = new TextEncoder();
+
+    const closeSocket = (sock: WebSocket | null) => {
+      if (!sock) return;
+      sock.onopen = null;
+      sock.onmessage = null;
+      sock.onclose = null;
+      sock.onerror = null;
+      if (sock.readyState === WebSocket.OPEN || sock.readyState === WebSocket.CONNECTING) {
+        sock.close();
+      }
+    };
+
     const connectWebSocket = () => {
+      if (stopped) return;
+      closeSocket(wsRef.current);
       const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
       const ws = new WebSocket(`${protocol}//${location.host}/ws/v1/missions/${missionId}/live`);
       wsRef.current = ws;
@@ -117,14 +145,18 @@ export const App: React.FC = () => {
       let failure = '';
       let source: string | undefined;
       ws.onopen = () => {
-        if (stopped) return;
+        if (stopped || wsRef.current !== ws) {
+          closeSocket(ws);
+          return;
+        }
         backoffMs = 500;
         start = performance.now();
         setIsConnected(true);
         setConnectionError(null);
+        if (meter !== undefined) clearInterval(meter);
         meter = setInterval(() => {
           const now = performance.now();
-          const elapsed = now - start;
+          const elapsed = Math.max(1, now - start);
           setBandwidthKbps(bytes / elapsed);
           setFps(frames * 1000 / elapsed);
           frames = 0;
@@ -133,7 +165,7 @@ export const App: React.FC = () => {
         }, 1000);
       };
       ws.onmessage = ({ data: raw }) => {
-        if (stopped || typeof raw !== 'string') return;
+        if (stopped || wsRef.current !== ws || typeof raw !== 'string') return;
         const size = encoder.encode(raw).byteLength;
         bytes += size;
         try {
@@ -148,7 +180,7 @@ export const App: React.FC = () => {
           frames++;
           setPayloadBytes(size);
           setCurrentFrame(data);
-          setLowBwMode(data.low_bw_mode);
+          setLowBwMode(Boolean(data.low_bw_mode));
           setRingBufferCount(data.vault_status?.ring_buffer_count ?? 0);
           if (source !== data.source_video) setDensityHistory([]);
           source = data.source_video;
@@ -163,9 +195,16 @@ export const App: React.FC = () => {
           setConnectionError('Could not decode a stream message.');
         }
       };
+      ws.onerror = () => {
+        if (stopped || wsRef.current !== ws) return;
+        failure = failure || 'WebSocket connection interrupted.';
+      };
       ws.onclose = () => {
-        if (stopped) return;
-        clearInterval(meter);
+        if (stopped || wsRef.current !== ws) return;
+        if (meter !== undefined) {
+          clearInterval(meter);
+          meter = undefined;
+        }
         setIsConnected(false);
         setCurrentFrame(null);
         setPayloadBytes(null);
@@ -180,35 +219,30 @@ export const App: React.FC = () => {
     connectWebSocket();
     return () => {
       stopped = true;
-      clearInterval(meter);
-      clearTimeout(reconnectTimeout);
-      const sock = wsRef.current;
-      if (sock) {
-        sock.onopen = null;
-        sock.onmessage = null;
-        sock.onclose = null;
-        sock.onerror = null;
-        sock.close();
-        wsRef.current = null;
-      }
+      if (meter !== undefined) clearInterval(meter);
+      if (reconnectTimeout !== undefined) clearTimeout(reconnectTimeout);
+      closeSocket(wsRef.current);
+      wsRef.current = null;
     };
-  }, [missionId]);
+  }, [missionId, wsSessionKey]);
 
   // Toggle Low-BW Mode
-  const handleToggleLowBw = async () => {
+  const handleToggleLowBw = useCallback(async () => {
     try {
       const res = await fetch('/api/v1/demo/toggle_congestion', { method: 'POST' });
-      if (!res.ok) throw new Error();
+      if (!res.ok) {
+        throw new Error(await extractApiError(res, 'Bandwidth mode change failed.'));
+      }
       const data = await res.json();
-      setLowBwMode(data.low_bw_mode);
-
-    } catch {
-      setConnectionError('Bandwidth mode change failed.');
+      setLowBwMode(Boolean(data.low_bw_mode));
+    } catch (e: unknown) {
+      addToast('error', errorMessage(e, 'Bandwidth mode change failed.'));
     }
-  };
+  }, [addToast]);
 
   // Seal Incident Evidence
-  const handleSealBuffer = async () => {
+  const handleSealBuffer = useCallback(async () => {
+    if (isSealing) return;
     setIsSealing(true);
     const evId = `EV-${new Date().getFullYear()}-HYD-${crypto.randomUUID()}`;
     try {
@@ -219,20 +253,17 @@ export const App: React.FC = () => {
         setActiveTab('vault');
         addToast('success', `Sealed ${cert.total_frames_sealed} frames (${cert.evidence_id})`);
       } else {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.detail || 'Could not seal the buffer.');
+        throw new Error(await extractApiError(res, 'Could not seal the buffer.'));
       }
-    } catch (e: any) {
-      const msg = e?.message || 'Could not seal the buffer.';
-      setConnectionError(msg);
-      addToast('error', msg);
+    } catch (e: unknown) {
+      addToast('error', errorMessage(e, 'Could not seal the buffer.'));
     } finally {
       setIsSealing(false);
     }
-  };
+  }, [isSealing, missionId, addToast]);
 
   // Take Alert Action
-  const handleTakeAlertAction = async (alertId: string, action: 'CONFIRM' | 'DISMISS', notes: string) => {
+  const handleTakeAlertAction = useCallback(async (alertId: string, action: 'CONFIRM' | 'DISMISS', notes: string) => {
     try {
       const res = await fetch(`/api/v1/missions/${missionId}/alerts/${alertId}/action`, {
         method: 'POST',
@@ -242,14 +273,17 @@ export const App: React.FC = () => {
       if (res.ok) {
         const data = await res.json();
         setAlerts(prev => prev.map(a => a.alert_id === alertId ? data.alert : a));
-      } else throw new Error();
-    } catch {
-      setConnectionError('Alert update failed.');
+        addToast('success', `Alert ${alertId} marked ${data.alert.status.replace('_', ' ').toLowerCase()}`);
+      } else {
+        throw new Error(await extractApiError(res, 'Alert update failed.'));
+      }
+    } catch (e: unknown) {
+      addToast('error', errorMessage(e, 'Alert update failed.'));
     }
-  };
+  }, [missionId, addToast]);
 
   // Add Watchlist Target
-  const handleAddWatchlistTarget = async (formData: FormData) => {
+  const handleAddWatchlistTarget = useCallback(async (formData: FormData) => {
     try {
       const res = await fetch(`/api/v1/missions/${missionId}/watchlist`, {
         method: 'POST',
@@ -263,20 +297,17 @@ export const App: React.FC = () => {
         });
         addToast('success', `Registered lookout target ${data.target.target_id}`);
       } else {
-        const err = await res.json().catch(() => ({}));
-        const detail = typeof err.detail === 'string' ? err.detail : `Upload rejected (HTTP ${res.status})`;
-        throw new Error(detail);
+        throw new Error(await extractApiError(res, 'Could not register this entry.'));
       }
-    } catch (e: any) {
-      const msg = e?.message || 'Could not register this entry.';
-      setConnectionError(msg);
+    } catch (e: unknown) {
+      const msg = errorMessage(e, 'Could not register this entry.');
       addToast('error', msg);
       throw new Error(msg);
     }
-  };
+  }, [missionId, addToast]);
 
   // Cross-Drone Re-ID Handover
-  const handleHandoverToUav2 = async (trackId: string) => {
+  const handleHandoverToUav2 = useCallback(async (trackId: string) => {
     try {
       const res = await fetch(`/api/v1/missions/${missionId}/handover`, {
         method: 'POST',
@@ -292,18 +323,17 @@ export const App: React.FC = () => {
         await loadInitialData();
         addToast('success', `Handover to UAV-02 active for ${trackId}`);
       } else {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.detail || 'Drone handover failed.');
+        throw new Error(await extractApiError(res, 'Drone handover failed.'));
       }
-    } catch (e: any) {
-      const msg = e?.message || 'Drone handover failed.';
-      setConnectionError(msg);
-      addToast('error', msg);
+    } catch (e: unknown) {
+      addToast('error', errorMessage(e, 'Drone handover failed.'));
     }
-  };
+  }, [missionId, loadInitialData, addToast]);
 
   // 1-Click Jury Demo Reset
-  const handleResetDemo = async () => {
+  const handleResetDemo = useCallback(async () => {
+    if (isResetting) return;
+    setIsResetting(true);
     try {
       const res = await fetch('/api/v1/demo/reset', { method: 'POST' });
       if (res.ok) {
@@ -311,22 +341,28 @@ export const App: React.FC = () => {
         setWatchlist([]);
         setSealedEvidence(null);
         setDensityHistory([]);
+        setCurrentFrame(null);
+        setLowBwMode(false);
+        setRingBufferCount(0);
+        setFps(null);
+        setBandwidthKbps(null);
+        setPayloadBytes(null);
         setConnectionError(null);
+        setWsSessionKey(k => k + 1);
         await loadInitialData();
         addToast('success', 'Demo state reset cleanly to frame 0');
       } else {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.detail || 'Demo reset failed.');
+        throw new Error(await extractApiError(res, 'Demo reset failed.'));
       }
-    } catch (e: any) {
-      const msg = e?.message || 'Demo reset failed.';
-      setConnectionError(msg);
-      addToast('error', msg);
+    } catch (e: unknown) {
+      addToast('error', errorMessage(e, 'Demo reset failed.'));
+    } finally {
+      setIsResetting(false);
     }
-  };
+  }, [isResetting, loadInitialData, addToast]);
 
   // DPDP Purge Unsealed PII
-  const handlePurgeUnsealed = async () => {
+  const handlePurgeUnsealed = useCallback(async () => {
     try {
       const res = await fetch(`/api/v1/missions/${missionId}/purge_unsealed`, { method: 'POST' });
       if (res.ok) {
@@ -335,15 +371,12 @@ export const App: React.FC = () => {
         await loadInitialData();
         addToast('success', `DPDP purge complete: ${data.purged_ring_buffer_frames} frames & ${data.purged_unconfirmed_alerts} unconfirmed alerts wiped`);
       } else {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.detail || 'DPDP purge failed.');
+        throw new Error(await extractApiError(res, 'DPDP purge failed.'));
       }
-    } catch (e: any) {
-      const msg = e?.message || 'DPDP purge failed.';
-      setConnectionError(msg);
-      addToast('error', msg);
+    } catch (e: unknown) {
+      addToast('error', errorMessage(e, 'DPDP purge failed.'));
     }
-  };
+  }, [missionId, loadInitialData, addToast]);
 
   const pendingAlertsCount = alerts.filter(a => a.status === 'PENDING_CONFIRMATION').length;
 
@@ -356,6 +389,8 @@ export const App: React.FC = () => {
         bandwidthKbps={bandwidthKbps}
         ringBufferCount={ringBufferCount}
         lowBwMode={lowBwMode}
+        isSealing={isSealing}
+        isResetting={isResetting}
         onToggleLowBw={handleToggleLowBw}
         onOpenSealModal={handleSealBuffer}
         activeTab={activeTab}
@@ -427,28 +462,35 @@ export const App: React.FC = () => {
 
         {/* VIEW 2: Incident Review & Suspect Verification */}
         {activeTab === 'alerts' && (
-          <IncidentReviewView
-            alerts={alerts}
-            onTakeAction={handleTakeAlertAction}
-          />
+          <ErrorBoundary panelName="Incident Review">
+            <IncidentReviewView
+              alerts={alerts}
+              onTakeAction={handleTakeAlertAction}
+            />
+          </ErrorBoundary>
         )}
 
         {/* VIEW 3: BSA-63 Evidence Vault & Tamper Audit */}
         {activeTab === 'vault' && (
-          <EvidenceVaultView
-            sealedEvidence={sealedEvidence}
-            onSealBuffer={handleSealBuffer}
-            isSealing={isSealing}
-            ringBufferCount={ringBufferCount}
-          />
+          <ErrorBoundary panelName="Evidence Vault">
+            <EvidenceVaultView
+              sealedEvidence={sealedEvidence}
+              onSealBuffer={handleSealBuffer}
+              isSealing={isSealing}
+              ringBufferCount={ringBufferCount}
+              onNotify={addToast}
+            />
+          </ErrorBoundary>
         )}
 
         {/* VIEW 4: Lookout Watchlist Directory */}
         {activeTab === 'watchlist' && (
-          <WatchlistDirectoryView
-            watchlist={watchlist}
-            onAddTarget={handleAddWatchlistTarget}
-          />
+          <ErrorBoundary panelName="Lookout Watchlist">
+            <WatchlistDirectoryView
+              watchlist={watchlist}
+              onAddTarget={handleAddWatchlistTarget}
+            />
+          </ErrorBoundary>
         )}
       </main>
 
@@ -498,6 +540,7 @@ export const App: React.FC = () => {
         isOpen={isTamperModalOpen}
         onClose={() => setIsTamperModalOpen(false)}
         sealedEvidence={sealedEvidence}
+        onNotify={addToast}
       />
 
       {/* 5. Non-blocking Toast Notifications */}

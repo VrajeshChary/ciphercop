@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { SealedCertificate } from '../types';
+import { extractApiError, errorMessage } from '../utils/apiError';
 import {
   Lock,
   Download,
@@ -8,24 +9,38 @@ import {
   Hash,
   Terminal,
   CheckCircle2,
-  XCircle
+  XCircle,
+  Loader2
 } from 'lucide-react';
+
+interface VerificationResult {
+  evidence_id: string;
+  status: string;
+  match: boolean;
+  message: string;
+  filename: string;
+  computed_sha256: string;
+  expected_sha256: string;
+  candidate_size_bytes: number;
+}
 
 interface Props {
   sealedEvidence: SealedCertificate | null;
   onSealBuffer: () => void;
   isSealing: boolean;
   ringBufferCount: number;
+  onNotify?: (type: 'success' | 'error', message: string) => void;
 }
 
 export const EvidenceVaultView: React.FC<Props> = ({
   sealedEvidence,
   onSealBuffer,
   isSealing,
-  ringBufferCount
+  ringBufferCount,
+  onNotify
 }) => {
   const [isVerifying, setIsVerifying] = useState(false);
-  const [verificationResult, setVerificationResult] = useState<any>(null);
+  const [verificationResult, setVerificationResult] = useState<VerificationResult | null>(null);
   const [candidateFile, setCandidateFile] = useState<File | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -39,13 +54,18 @@ export const EvidenceVaultView: React.FC<Props> = ({
     try {
       const res = await fetch(`/api/v1/evidence/${encodeURIComponent(evId)}/verify-original`, { method: 'POST' });
       if (!res.ok) {
-        const problem = await res.json().catch(() => null);
-        throw new Error(typeof problem?.detail === 'string' ? problem.detail : `Verification failed (HTTP ${res.status}).`);
+        throw new Error(await extractApiError(res, 'Verification failed'));
       }
-      const data = await res.json();
+      const data: VerificationResult = await res.json();
       setVerificationResult(data);
-    } catch (err: any) {
-      setErrorMsg(err.message || 'Verification request failed');
+      onNotify?.(
+        data.status === 'VERIFIED_INTACT' ? 'success' : 'error',
+        data.message || (data.status === 'VERIFIED_INTACT' ? 'Stored bundle digest verified intact' : 'Tampering detected on disk bundle')
+      );
+    } catch (err: unknown) {
+      const msg = errorMessage(err, 'Verification request failed');
+      setErrorMsg(msg);
+      onNotify?.('error', msg);
     } finally {
       setIsVerifying(false);
     }
@@ -69,13 +89,18 @@ export const EvidenceVaultView: React.FC<Props> = ({
         body: fd
       });
       if (!res.ok) {
-        const problem = await res.json().catch(() => null);
-        throw new Error(typeof problem?.detail === 'string' ? problem.detail : `Verification failed (HTTP ${res.status}).`);
+        throw new Error(await extractApiError(res, 'Verification failed'));
       }
-      const data = await res.json();
+      const data: VerificationResult = await res.json();
       setVerificationResult(data);
-    } catch (err: any) {
-      setErrorMsg(err.message || 'Verification failed');
+      onNotify?.(
+        data.status === 'VERIFIED_INTACT' ? 'success' : 'error',
+        data.message || (data.status === 'VERIFIED_INTACT' ? 'Uploaded file matches sealed digest' : 'Uploaded file digest mismatch')
+      );
+    } catch (err: unknown) {
+      const msg = errorMessage(err, 'Verification failed');
+      setErrorMsg(msg);
+      onNotify?.('error', msg);
     } finally {
       setIsVerifying(false);
     }
@@ -219,9 +244,10 @@ export const EvidenceVaultView: React.FC<Props> = ({
                 <button
                   type="submit"
                   disabled={!candidateFile || isVerifying}
-                  className="px-4 py-1.5 rounded-md bg-slate-900 hover:bg-slate-800 text-white font-medium text-xs transition-colors disabled:opacity-40"
+                  className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-md bg-slate-900 hover:bg-slate-800 text-white font-medium text-xs transition-colors disabled:opacity-40"
                 >
-                  {isVerifying ? 'Hashing...' : 'Upload & Verify'}
+                  {isVerifying && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>{isVerifying ? 'Hashing...' : 'Upload & Verify'}</span>
                 </button>
               </div>
             </form>

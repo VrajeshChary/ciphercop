@@ -1,5 +1,5 @@
-from typing import Any, Dict, List, Optional, Tuple
-from pydantic import BaseModel, ConfigDict, Field
+from typing import Any, Dict, List, Literal, Optional, Tuple
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class ErrorResponse(BaseModel):
@@ -27,6 +27,8 @@ class HealthzResponse(BaseModel):
     uptime_seconds: float
     active_ws_clients: int
     sqlite_status: str
+    db_status: str
+    db_row_counts: Dict[str, int] = Field(default_factory=dict)
     timestamp_utc: str
 
 
@@ -40,6 +42,8 @@ class SystemMetricsResponse(BaseModel):
     ram_buffer_utilization_pct: float
     evidence_storage_bytes: int
     sqlite_status: str
+    db_status: str
+    db_row_counts: Dict[str, int] = Field(default_factory=dict)
     last_error_utc: Optional[str] = None
     cv_detector_backend: str
     active_video: str
@@ -63,8 +67,15 @@ class LoginResponse(BaseModel):
 
 
 class AlertActionRequest(BaseModel):
-    action: str = Field(..., description="Officer decision: CONFIRM or DISMISS")
+    action: Literal["CONFIRM", "DISMISS"] = Field(..., description="Officer decision: CONFIRM or DISMISS")
     officer_notes: str = ""
+
+    @field_validator("action", mode="before")
+    @classmethod
+    def _normalize_action(cls, v: Any) -> Any:
+        if isinstance(v, str):
+            return v.strip().upper()
+        return v
 
     model_config = ConfigDict(
         json_schema_extra={"example": {"action": "CONFIRM", "officer_notes": "Dispatch nearest Blue Colt unit"}}
