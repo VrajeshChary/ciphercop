@@ -9,6 +9,7 @@ __pycache__/
 htmlcov/
 
 # Node / Frontend
+node_modules/
 frontend/node_modules/
 frontend/dist/
 npm-debug.log*
@@ -27,8 +28,8 @@ backend/media/uploads/
 
 # Secrets & Environment
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
 
 # Oversized Deliverables & Scratch Archives
 deliverables/*.zip

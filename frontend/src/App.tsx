@@ -24,6 +24,11 @@ export const App: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'operations' | 'alerts' | 'vault' | 'watchlist'>('operations');
 
   const [currentFrame, setCurrentFrame] = useState<LiveTelemetryFrame | null>(null);
+  const [videoFrame, setVideoFrame] = useState<LiveTelemetryFrame | null>(null);
+  const [frameAgeMs, setFrameAgeMs] = useState<number | null>(null);
+  const [deliveryMs, setDeliveryMs] = useState<number | null>(null);
+  const lastFrameAtMs = useRef<number | null>(null);
+  const expectVideoSinceMs = useRef<number | null>(null);
   const [densityHistory, setDensityHistory] = useState<Array<{ time: string; density: number; turbulence: number }>>([]);
   const [fps, setFps] = useState<number | null>(null);
   const [bandwidthKbps, setBandwidthKbps] = useState<number | null>(null);
@@ -36,6 +41,7 @@ export const App: React.FC = () => {
   const [sealedEvidence, setSealedEvidence] = useState<SealedCertificate | null>(null);
   const [isSealing, setIsSealing] = useState(false);
   const [isResetting, setIsResetting] = useState(false);
+  const [isTogglingLowBw, setIsTogglingLowBw] = useState(false);
   const [wsSessionKey, setWsSessionKey] = useState(0);
   const [isTamperModalOpen, setIsTamperModalOpen] = useState(false);
   const [watchlist, setWatchlist] = useState<WatchlistTarget[]>([]);
@@ -46,6 +52,7 @@ export const App: React.FC = () => {
   const toastTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
   const sealInFlightRef = useRef(false);
   const resetInFlightRef = useRef(false);
+  const lowBwInFlightRef = useRef(false);
 
   const dismissToast = useCallback((id: string) => {
     setToasts(prev => prev.filter(t => t.id !== id));
@@ -70,59 +77,46 @@ export const App: React.FC = () => {
   }, []);
 
   const wsRef = useRef<WebSocket | null>(null);
-  // 1. Fetch initial state
-  const loadInitialData = useCallback(async () => {
+  // 1. Fetch initial mission state (shared helper with AbortSignal safety)
+  const loadInitialData = useCallback(async (signal?: AbortSignal) => {
     try {
       const [wRes, aRes, eRes] = await Promise.all([
-        fetch(`/api/v1/missions/${missionId}/watchlist`),
-        fetch(`/api/v1/missions/${missionId}/alerts`),
-        fetch(`/api/v1/evidence/list`)
+        fetch(`/api/v1/missions/${missionId}/watchlist`, { signal }),
+        fetch(`/api/v1/missions/${missionId}/alerts`, { signal }),
+        fetch(`/api/v1/evidence/list`, { signal })
       ]);
 
       if (wRes.ok) {
-        const wData = await wRes.json();
-        setWatchlist(wData);
+        setWatchlist(await wRes.json());
+      } else {
+        addToast('warning', await extractApiError(wRes, 'Could not load mission watchlist.'));
       }
       if (aRes.ok) {
-        const aData = await aRes.json();
-        setAlerts(aData);
+        setAlerts(await aRes.json());
+      } else {
+        addToast('warning', await extractApiError(aRes, 'Could not load mission alerts.'));
       }
       if (eRes.ok) {
         const eData = await eRes.json();
         if (Array.isArray(eData) && eData.length > 0) {
           setSealedEvidence(eData[eData.length - 1]);
         }
+      } else {
+        addToast('warning', await extractApiError(eRes, 'Could not load sealed evidence list.'));
       }
     } catch (err: unknown) {
-      console.warn('[InitialLoad] Notice:', err);
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      addToast('warning', errorMessage(err, 'Could not refresh mission state.'));
     }
-  }, [missionId]);
+  }, [missionId, addToast]);
 
   useEffect(() => {
-    let active = true;
-    Promise.all([
-      fetch(`/api/v1/missions/${missionId}/watchlist`),
-      fetch(`/api/v1/missions/${missionId}/alerts`),
-      fetch(`/api/v1/evidence/list`)
-    ])
-      .then(async ([wRes, aRes, eRes]) => {
-        if (!active) return;
-        if (wRes.ok) setWatchlist(await wRes.json());
-        if (aRes.ok) setAlerts(await aRes.json());
-        if (eRes.ok) {
-          const eData = await eRes.json();
-          if (Array.isArray(eData) && eData.length > 0) {
-            setSealedEvidence(eData[eData.length - 1]);
-          }
-        }
-      })
-      .catch((err: unknown) => {
-        console.warn('[InitialLoad] Notice:', err);
-      });
+    const controller = new AbortController();
+    void loadInitialData(controller.signal);
     return () => {
-      active = false;
+      controller.abort();
     };
-  }, [missionId]);
+  }, [loadInitialData]);
 
   // 2. Setup WebSocket Live Stream
   useEffect(() => {
@@ -130,6 +124,8 @@ export const App: React.FC = () => {
     let reconnectTimeout: ReturnType<typeof setTimeout> | undefined;
     let meter: ReturnType<typeof setInterval> | undefined;
     let backoffMs = 500;
+    let videoPaused = false;
+    let latestDeliveryMs: number | null = null;
     const encoder = new TextEncoder();
 
     const closeSocket = (sock: WebSocket | null) => {
@@ -154,6 +150,10 @@ export const App: React.FC = () => {
     const applyFramePacket = (data: LiveTelemetryFrame, size: number | null) => {
       if (size !== null) setPayloadBytes(size);
       setCurrentFrame(data);
+      if (!data.low_bw_mode && data.frame_base64) {
+        setVideoFrame(data);
+        setDeliveryMs(latestDeliveryMs);
+      }
       setLowBwMode(Boolean(data.low_bw_mode));
       setRingBufferCount(data.vault_status?.ring_buffer_count ?? 0);
       const nextDensity = data.crowd?.density_ppm2;
@@ -180,6 +180,20 @@ export const App: React.FC = () => {
       }
     };
 
+    const checkFrameAge = () => {
+      if (stopped || document.hidden) return;
+      const now = performance.now();
+      const lastFrame = lastFrameAtMs.current;
+      setFrameAgeMs(lastFrame === null ? null : now - lastFrame);
+      const ws = wsRef.current;
+      const expectingSince = expectVideoSinceMs.current;
+      if (!videoPaused && expectingSince !== null && ws?.readyState === WebSocket.OPEN
+          && now - Math.max(expectingSince, lastFrame ?? 0) > 4000) {
+        ws.close(4000, 'Video frame stalled');
+      }
+    };
+    const heartbeat = setInterval(checkFrameAge, 500);
+
     const onVisibilityChange = () => {
       if (stopped || document.hidden) return;
       if (latestHiddenFrame !== null) {
@@ -189,6 +203,7 @@ export const App: React.FC = () => {
         latestHiddenBytes = null;
         applyFramePacket(frameToRender, sizeToRender);
       }
+      checkFrameAge();
     };
     document.addEventListener('visibilitychange', onVisibilityChange);
 
@@ -196,6 +211,12 @@ export const App: React.FC = () => {
       if (stopped) return;
       reconnectTimeout = undefined;
       closeSocket(wsRef.current);
+      lastFrameAtMs.current = null;
+      expectVideoSinceMs.current = null;
+      videoPaused = false;
+      setFrameAgeMs(null);
+      setDeliveryMs(null);
+      setIsConnected(false);
       const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
       const ws = new WebSocket(`${protocol}//${location.host}/ws/v1/missions/${missionId}/live`);
       wsRef.current = ws;
@@ -208,8 +229,8 @@ export const App: React.FC = () => {
           closeSocket(ws);
           return;
         }
-        backoffMs = 500;
         start = performance.now();
+        expectVideoSinceMs.current = start;
         setIsConnected(true);
         setConnectionError(null);
         if (meter !== undefined) clearInterval(meter);
@@ -223,7 +244,7 @@ export const App: React.FC = () => {
           const now = performance.now();
           const elapsed = Math.max(1, now - start);
           setBandwidthKbps(bytes / elapsed);
-          setFps(frames * 1000 / elapsed);
+          setFps(frames > 0 ? frames * 1000 / elapsed : null);
           frames = 0;
           bytes = 0;
           start = now;
@@ -242,7 +263,24 @@ export const App: React.FC = () => {
             return;
           }
           if (typeof data.frame_seq !== 'number') return;
-          frames++;
+          const now = performance.now();
+          const paused = Boolean(data.low_bw_mode);
+          if (paused !== videoPaused) {
+            videoPaused = paused;
+            expectVideoSinceMs.current = paused ? null : now;
+          }
+          if (paused) backoffMs = 500;
+          if (!paused && typeof data.frame_base64 === 'string' && data.frame_base64.length > 0) {
+            const previous = lastFrameAtMs.current;
+            lastFrameAtMs.current = now;
+            backoffMs = 500;
+            frames++;
+            const delivery = Date.now() - Date.parse(data.timestamp_utc);
+            latestDeliveryMs = Number.isFinite(delivery) && delivery >= 0 ? delivery : null;
+            if (!document.hidden) {
+              if (previous === null || now - previous >= 1500) setFrameAgeMs(0);
+            }
+          }
           if (document.hidden) {
             // Buffer only the latest frame in background tab; resume on visibilitychange
             latestHiddenFrame = data as LiveTelemetryFrame;
@@ -266,6 +304,7 @@ export const App: React.FC = () => {
           meter = undefined;
         }
         setIsConnected(false);
+        expectVideoSinceMs.current = null;
         setCurrentFrame(null);
         setPayloadBytes(null);
         setBandwidthKbps(null);
@@ -282,6 +321,7 @@ export const App: React.FC = () => {
     return () => {
       stopped = true;
       document.removeEventListener('visibilitychange', onVisibilityChange);
+      clearInterval(heartbeat);
       if (meter !== undefined) clearInterval(meter);
       if (reconnectTimeout !== undefined) clearTimeout(reconnectTimeout);
       latestHiddenFrame = null;
@@ -293,6 +333,9 @@ export const App: React.FC = () => {
 
   // Toggle Low-BW Mode
   const handleToggleLowBw = useCallback(async () => {
+    if (lowBwInFlightRef.current || isTogglingLowBw) return;
+    lowBwInFlightRef.current = true;
+    setIsTogglingLowBw(true);
     try {
       const res = await fetch('/api/v1/demo/toggle_congestion', { method: 'POST' });
       if (!res.ok) {
@@ -302,8 +345,11 @@ export const App: React.FC = () => {
       setLowBwMode(Boolean(data.low_bw_mode));
     } catch (e: unknown) {
       addToast('error', errorMessage(e, 'Bandwidth mode change failed.'));
+    } finally {
+      lowBwInFlightRef.current = false;
+      setIsTogglingLowBw(false);
     }
-  }, [addToast]);
+  }, [isTogglingLowBw, addToast]);
 
   // Seal Incident Evidence
   const handleSealBuffer = useCallback(async () => {
@@ -400,6 +446,10 @@ export const App: React.FC = () => {
   // Reset active frame preview cleanly while switching source clips
   const handleSourceChanged = useCallback(async () => {
     setCurrentFrame(null);
+    setVideoFrame(null);
+    lastFrameAtMs.current = null;
+    expectVideoSinceMs.current = performance.now();
+    setFrameAgeMs(null);
     setDensityHistory([]);
     await loadInitialData();
   }, [loadInitialData]);
@@ -417,6 +467,9 @@ export const App: React.FC = () => {
         setSealedEvidence(null);
         setDensityHistory([]);
         setCurrentFrame(null);
+        setVideoFrame(null);
+        lastFrameAtMs.current = null;
+        setFrameAgeMs(null);
         setLowBwMode(false);
         setGeofenceActive(false);
         setRingBufferCount(0);
@@ -468,6 +521,7 @@ export const App: React.FC = () => {
         lowBwMode={lowBwMode}
         isSealing={isSealing}
         isResetting={isResetting}
+        isTogglingLowBw={isTogglingLowBw}
         onToggleLowBw={handleToggleLowBw}
         onOpenSealModal={handleSealBuffer}
         activeTab={activeTab}
@@ -504,6 +558,11 @@ export const App: React.FC = () => {
                 <ErrorBoundary panelName="Live Aerial Feed">
                   <LiveAerialFeed
                     currentFrame={currentFrame}
+                    videoFrame={videoFrame}
+                    frameAgeMs={frameAgeMs}
+                    deliveryMs={deliveryMs}
+                    isConnected={isConnected}
+                    videoPaused={isConnected && lowBwMode && currentFrame?.low_bw_mode === true}
                     densityHistory={densityHistory}
                     fps={fps}
                     geofenceActive={geofenceActive}
@@ -589,7 +648,7 @@ export const App: React.FC = () => {
             ) : (
               <WifiOff className="w-3.5 h-3.5 text-amber-600 animate-pulse shrink-0" />
             )}
-            <span>{isConnected ? 'Video replay connection · Live' : 'Video replay connection · Reconnecting'}</span>
+            <span>{isConnected ? 'WebSocket connected' : 'WebSocket reconnecting'}</span>
           </div>
           <span className="text-slate-300">|</span>
           <div className="font-mono tabular-nums text-[11px] text-slate-600 flex flex-wrap items-center gap-2">

@@ -167,26 +167,25 @@ class BSA2023EvidenceVault:
         if not matches and size == record["raw_file_size_bytes"]:
             path = self.get_bundle_path(evidence_id)
             if path:
-                try:
-                    original = open(path, "rb")
-                except OSError:
-                    return result
                 stream.seek(0)
                 offset = 0
-                with original:
-                    while block := original.read(chunk_size):
-                        candidate = stream.read(chunk_size)
-                        if block != candidate:
-                            for index, (before, after) in enumerate(zip(block, candidate)):
-                                if before != after:
-                                    result["tamper_details"] = {
-                                        "first_altered_byte_offset": offset + index,
-                                        "expected_byte_hex": f"0x{before:02X}",
-                                        "altered_byte_hex": f"0x{after:02X}",
-                                    }
-                                    break
-                            break
-                        offset += len(block)
+                try:
+                    with open(path, "rb") as original:
+                        while block := original.read(chunk_size):
+                            candidate = stream.read(chunk_size)
+                            if block != candidate:
+                                for index, (before, after) in enumerate(zip(block, candidate)):
+                                    if before != after:
+                                        result["tamper_details"] = {
+                                            "first_altered_byte_offset": offset + index,
+                                            "expected_byte_hex": f"0x{before:02X}",
+                                            "altered_byte_hex": f"0x{after:02X}",
+                                        }
+                                        break
+                                break
+                            offset += len(block)
+                except OSError:
+                    return result
         return result
 
     def verify_file_on_disk(self, evidence_id: str, file_path: Optional[str] = None) -> Dict[str, Any]:

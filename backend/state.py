@@ -155,6 +155,11 @@ def get_vault() -> BSA2023EvidenceVault:
     return getattr(app_mod, "vault", vault) if app_mod is not None else vault
 
 
+def get_db() -> GarudaSenseDB:
+    app_mod = sys.modules.get("backend.app")
+    return getattr(app_mod, "db", db) if app_mod is not None else db
+
+
 def get_hitl_alerts() -> Dict[str, List[Dict[str, Any]]]:
     app_mod = sys.modules.get("backend.app")
     return getattr(app_mod, "hitl_alerts", hitl_alerts) if app_mod is not None else hitl_alerts

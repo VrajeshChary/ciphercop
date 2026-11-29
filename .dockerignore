@@ -10,7 +10,9 @@ __pycache__/
 *.pyc
 *.pyo
 .git/
+.github/
 deliverables/
+deliverables/*.zip
 docs/
 tests/
 benchmarks/

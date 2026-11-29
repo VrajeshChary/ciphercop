@@ -1,8 +1,8 @@
 # GarudaSense — QA & Verification Test Report
 
-**Timestamp:** 2026-11-29T10:50:00+05:30
-**Test Suites Executed:** `npm run build`, `python -m pytest -v`, `tests/verify_full_stack.py`, `POST /api/v1/demo/reset`, `tests/verify_video_replay.py`, Hostile Input Matrix, Chromium Headless UI/Map QA (`1280×720` & `1920×1080`)
-**Overall Verdict:** **PASS** (`53/53` pytest, `10/10` full-stack, `4/4` replay clips, `4/4` hostile rejections, `0` browser console/page/network errors)
+**Timestamp:** 2026-11-29T15:55:41+05:30
+**Test Suites Executed:** `npm run build`, `python -m pytest -v`, `tests/verify_full_stack.py`, `POST /api/v1/demo/reset`, `tests/verify_video_replay.py`, `scripts/preflight_tgiccc.py`, Hostile Input Matrix, Headless Chromium CDP UI/Map QA (`1280×720` & `1920×1080`)
+**Overall Verdict:** **PASS** (`60/60` pytest, `10/10` full-stack, `4/4` replay clips, `6/6` preflight, `4/4` hostile rejections, `0` browser console/page/network errors)
 
 ---
 
@@ -10,28 +10,29 @@
 
 | QA Category | Check | Measured Result | Status |
 |---|---|---|---|
-| Frontend Build | `tsc -b && vite build` (`frontend/`) | Built in `569ms`, `0` TypeScript/Vite errors | **PASS** |
-| Automated Suite | `python -m pytest -v` | **53 passed, 0 failed** in `39.81s` (`1` upstream `anyio` deprecation warning) | **PASS** |
+| Frontend Build | `tsc -b && vite build` (`frontend/`) | Built in `944ms`, `0` TypeScript/Vite errors (`3` asset files) | **PASS** |
+| Automated Suite | `python -m pytest -v` | **60 passed, 0 failed** in `72.81s` (`1` `PytestRemovedIn10Warning` from `anyio`) | **PASS** |
 | Live Full-Stack Audit | `python tests/verify_full_stack.py` | **10/10** checks passed | **PASS** |
-| State Reset | `POST /api/v1/demo/reset` | HTTP `200` (`status: reset`, `total_frames: 0`) | **PASS** |
+| State Reset | `POST /api/v1/demo/reset` | HTTP `200` (`status: reset`, `total_frames: 0`, `purged_uploads: 0`) | **PASS** |
 | Video Replay & Low-BW | `python tests/verify_video_replay.py` | **4/4** bundled clips passed + SHA-256 tamper checks verified | **PASS** |
+| TGICCC Pre-Flight | `python scripts/preflight_tgiccc.py` | **6/6** checks passed in `0.98s` | **PASS** |
 | Hostile Input QA | 0-byte `.mp4` upload | HTTP `415` (`HTTP_415`) | **PASS** |
 | Hostile Input QA | `.txt` renamed to `.mp4` upload | HTTP `415` (`HTTP_415`) | **PASS** |
 | Hostile Input QA | Corrupt JPEG (`\xff\xd8\xff\xe0CORRUPT_JPEG_DATA`) | HTTP `422` (`CORRUPT_IMAGE`) | **PASS** |
-| Hostile Input QA | Path-traversal `evidence_id` (`../etc/passwd`) | HTTP `400` (`HTTP_400`) | **PASS** |
-| Browser QA (`1280×720`) | Console/page/network errors, overflow, MapLibre canvas | `0` console, `0` page errors, `0` failed net, `1280px` width, canvas `608.91 × 592.46 px` | **PASS** |
-| Browser QA (`1920×1080`) | Console/page/network errors, overflow, MapLibre canvas | `0` console, `0` page errors, `0` failed net, `1920px` width, canvas `771.66 × 665.60 px` | **PASS** |
+| Hostile Input QA | Path-traversal `evidence_id` (`../etc/passwd`, `..%5Cetc%5Cpasswd`) | HTTP `400` (`HTTP_400`) on verify & backslash/dot routes (`404` on `/`) | **PASS** |
+| Browser QA (`1280×720`) | Console/page/network errors, overflow, MapLibre canvas | `0` console, `0` page errors, `0` failed net, `1280px` width (`scrollWidth: 1280`), canvas `609 × 586 px` | **PASS** |
+| Browser QA (`1920×1080`) | Console/page/network errors, overflow, MapLibre canvas | `0` console, `0` page errors, `0` failed net, `1920px` width (`scrollWidth: 1920`), canvas `772 × 678 px` | **PASS** |
 
 ---
 
 ## 2. Automated Unit & Integration Matrix (`python -m pytest -v`)
 
-**Result:** **53 passed, 0 failed** in `39.81s`.
+**Result:** **60 passed, 0 failed** in `72.81s`.
 
 | Test File | Scope Covered | Tests | Status |
 |---|---|---:|---|
-| `tests/test_garudasense.py` | API health (`db_status`, `db_row_counts`), JWT auth, Quality Gate, GIS homography, Farneback turbulence, privacy blur, BSA-2023 vault & PDF, multipart tamper audit, HSV watchlist Re-ID, flow overlay, CAP v1.2 dispatch & `409` guard, strict `AlertActionRequest` `422`, geofence dwell & trails, cross-drone handover & reset, FRV/2W Haversine routing, CLAHE/thermal modes, crush ETA, Mission AAR PDF, GPS spoof guard (`>45 m/s`), 10s alert dedup, DPDP purge preservation, SQLite WAL + FK + concurrency + audit log, RTSP `3s` `503` revert, corrupt JPEG `422`, `yaw_deg` + Truth-in-AI labels, 3× WebSocket clients | 41 | **PASS** |
-| `tests/test_motion_supported_people.py` | Motion-aligned people tracking, reset clearing, small-box calibration, patch check, cached blur kernels | 5 | **PASS** |
+| `tests/test_garudasense.py` | API health (`db_status`, `db_row_counts`), JWT auth, Quality Gate, GIS homography, Farneback turbulence, privacy blur, BSA-2023 vault & PDF layout (`wordWrap`), multipart tamper audit, HSV watchlist Re-ID, flow overlay, CAP v1.2 dispatch/idempotency/XML escaping & `409` guards, strict `AlertActionRequest`/input `422` (`NaN`/bounds/whitespace), geofence dwell & trails, cross-drone handover & reset, FRV/2W Haversine routing, CLAHE/thermal modes, crush ETA, Mission AAR PDF, GPS spoof guard (`>45 m/s`), 10s alert dedup, DPDP purge preservation, SQLite WAL + FK + concurrency + audit log, RTSP `3s` `503` revert, corrupt JPEG `422`, `yaw_deg` + Truth-in-AI labels, HTTP security/cache/`Content-Disposition` headers, FastAPI `lifespan` thread shutdown & upload cleanup, 3× WebSocket clients | 47 | **PASS** |
+| `tests/test_motion_supported_people.py` | Motion-aligned people tracking, reset clearing, small-box calibration, patch check, tiled refresh outside scanned region, cached blur kernels | 6 | **PASS** |
 | `tests/test_aerial_support.py` | Weak/strong box confirmation rules, 1-to-1 matching, vehicle exclusion | 3 | **PASS** |
 | `tests/test_evidence_upload.py` | Independent uploaded byte verification, vault restart persistence, duplicate ID `409` rejection | 2 | **PASS** |
 | `tests/test_aerial_cpu.py` | Aerial thresholds & CPU fallback | 1 | **PASS** |
@@ -45,10 +46,10 @@ Measured end-to-end over HTTP + live WebSocket against `uvicorn backend.app:app 
 
 | Bundled Video | Video Mode FPS | Video Payload | Low-BW FPS | Low-BW Payload | Sealed Bundle | Verified SHA-256 Prefix | Status |
 |---|---:|---:|---:|---:|---:|---|---|
-| `surveillance_sample_1.mp4` | 10.44 FPS | 213.87 kB/s | 10.68 FPS | **11.34 kB/s** | 705,496 B | `4d0bc404...366210eed` | **PASS** |
-| `surveillance_sample_2.mp4` | 10.51 FPS | 206.53 kB/s | 10.81 FPS | **11.50 kB/s** | 1,230,892 B | `a4d119a8...755e86d74` | **PASS** |
-| `VisDrone-val-uav0000086_00000_v.avi` | 9.92 FPS | 1,021.67 kB/s | 10.61 FPS | **12.16 kB/s** | 4,158,673 B | `e4950ce1...1abce2ea` | **PASS** |
-| `VisDrone-val-uav0000339_00001_v.avi` | 10.25 FPS | 667.41 kB/s | 10.26 FPS | **11.75 kB/s** | 6,162,768 B | `820baa9b...e9cda33e57` | **PASS** |
+| `surveillance_sample_1.mp4` | 3.12 FPS | 66.70 kB/s | 2.98 FPS | **3.16 kB/s** | 1,275,989 B | `4d989a18...9f7ccf957` | **PASS** |
+| `surveillance_sample_2.mp4` | 3.08 FPS | 63.22 kB/s | 3.09 FPS | **3.29 kB/s** | 2,460,863 B | `c20ea0ba...8f9c07a2` | **PASS** |
+| `VisDrone-val-uav0000086_00000_v.avi` | 9.11 FPS | 973.00 kB/s | 8.52 FPS | **9.76 kB/s** | 5,481,335 B | `341ab880...c58bbdfe` | **PASS** |
+| `VisDrone-val-uav0000339_00001_v.avi` | 9.16 FPS | 573.13 kB/s | 6.98 FPS | **8.03 kB/s** | 7,552,287 B | `c7e83cc1...af3be3681b` | **PASS** |
 
 ---
 
@@ -76,17 +77,18 @@ Measured end-to-end over HTTP + live WebSocket against `uvicorn backend.app:app 
 | `.txt` renamed to `.mp4` | `POST /api/v1/media/upload` | **415** | `{"error": "HTTP_415", "detail": "Unsupported video media type. Magic bytes must match MP4, MOV, AVI, or MKV."}` | **PASS** |
 | Corrupt JPEG header | `POST /api/v1/missions/M-HYD-2026-01/watchlist` | **422** | `{"error": "CORRUPT_IMAGE", "detail": "Uploaded image could not be decoded."}` | **PASS** |
 | `evidence_id="../etc/passwd"` | `POST /api/v1/evidence/verify` | **400** | `{"error": "HTTP_400", "detail": "Invalid evidence_id: must match ^[A-Za-z0-9_-]{3,64}$."}` | **PASS** |
+| `..%5Cetc%5Cpasswd` & `.._.._passwd` | `GET /api/v1/evidence/{id}/download_pdf` | **400** | `{"error": "HTTP_400", "detail": "Invalid evidence_id: must match ^[A-Za-z0-9_-]{3,64}$."}` (`..%2Fetc%2Fpasswd` -> `404 Not Found`) | **PASS** |
 
 ---
 
 ## 6. Chromium Headless UI & Offline Map QA (`http://127.0.0.1:8000`)
 
-Inspected via headless Chromium browser subagent against live `uvicorn` (note: standalone Python `playwright` package is not installed in the host Python environment; console/page errors and layout bounds were verified via Chromium HUD & DOM inspection):
+Inspected via headless Chromium (`msedge.exe --headless=new --enable-webgl --use-gl=angle --use-angle=swiftshader` over CDP) against live `uvicorn` (note: standalone Python `playwright` package is not installed in the host Python environment; console errors, page errors, network responses, favicons, overflow, and DOM geometry were measured directly via CDP):
 
-| Viewport | Console Errors | Page Errors | Failed Requests | External `https://` Requests | Horizontal Overflow | MapLibre Canvas (`canvas.maplibregl-canvas`) | Live Aerial Feed (`<img>`) |
-|---|---:|---:|---:|---:|---|---|---|
-| `1280×720` | `0` | `0` | `0` (`8/8` HTTP `200`) | `0` | None (`1280px` width, `x = 0`) | Visible, `608.91 × 592.46 px` (`>= 350px`) | Visible, `609.43 × 342.93 px` |
-| `1920×1080` | `0` | `0` | `0` (`7×200`, `1×304`) | `0` | None (`1920px` width, `x = 0`) | Visible, `771.66 × 665.60 px` (`>= 350px`) | Visible, `772.17 × 434.51 px` |
+| Viewport | Console Errors | Page Errors | Failed Requests | Favicons (`/favicon.svg`, `.ico`) | Horizontal Overflow | MapLibre Canvas (`canvas.maplibregl-canvas`) | Live Aerial Feed (`<img>`) |
+|---|---:|---:|---:|---|---|---|---|
+| `1280×720` | `0` | `0` | `0` (`30` total HTTP `200` across audit) | `200` / `200` | None (`scrollWidth: 1280`, `clientWidth: 1280`) | Visible, `609 × 586 px` (`>= 350px`) | Visible, `609 × 343 px` (`768 × 432` natural) |
+| `1920×1080` | `0` | `0` | `0` (`30` total HTTP `200` across audit) | `200` / `200` | None (`scrollWidth: 1920`, `clientWidth: 1920`) | Visible, `772 × 678 px` (`>= 350px`) | Visible, `772 × 434 px` (`768 × 432` natural) |
 
 ---
 

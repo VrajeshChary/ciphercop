@@ -83,6 +83,7 @@ class AerialPersonDetector:
         self.rider_matches = np.empty(0, bool)
         self.tiled = False
         self.tile_pass = 0
+        self.detail_center = None
 
     def _source_xywh(self, positions, left, top, scale):
         boxes = positions.T * [self.width, self.height, self.width, self.height]
@@ -130,6 +131,13 @@ class AerialPersonDetector:
         tile_w, tile_h = round(w * .59), round(h * .59)
         bands = (0, h - tile_h) if self.tile_pass == 0 else ((h - tile_h) * (self.tile_pass % 2),)
         crops = [(x, y, x + tile_w, y + tile_h) for y in bands for x in (0, w - tile_w)]
+        center = np.array([w / 2, h / 2])
+        small_people = self.previous[self.accepted & (self.previous[:, 4] >= .20)
+                                     & (self.previous[:, 3] - self.previous[:, 1] < 60)]
+        if len(small_people):
+            centers = (small_people[:, :2] + small_people[:, 2:4]) * .5
+            center = .55 * center + .45 * np.median(centers, axis=0)
+        self.detail_center = center if self.detail_center is None else .65 * self.detail_center + .35 * center
         dw, dh = round(w * .45), round(h * .45)
         dx, dy = (w - dw) // 2, (h - dh) // 2
         crops.append((dx, dy, dx + dw, dy + dh))
@@ -139,6 +147,18 @@ class AerialPersonDetector:
             rows[:, :4] += (x, y, x, y)
             views.append(rows)
         proposals = np.concatenate(views)
+        # Periodically inspect a closer view of the active small-person cluster.
+        # The extra view supplements the regular views without replacing their boxes.
+        if self.tile_pass % 5 == 1 and len(small_people):
+            dw, dh = round(w * .37), round(h * .37)
+            dx = max(0, min(w - dw, round(self.detail_center[0] - dw / 2)))
+            dy = max(0, min(h - dh, round(self.detail_center[1] - dh / 2)))
+            detail = self.proposals(frame[dy:dy + dh, dx:dx + dw], collect_riders=False)
+            detail = detail[(detail[:, 5] < 2) & (detail[:, 4] >= .22)]
+            detail[:, :4] += (dx, dy, dx, dy)
+            base_people = proposals[(proposals[:, 5] < 2) & (proposals[:, 4] >= .18)]
+            distinct = ~(box_iou(detail, base_people) >= .35).any(axis=1)
+            proposals = np.concatenate((proposals, detail[distinct]))
         groups = []
         for is_person in (True, False):
             rows = proposals[(proposals[:, 5] < 2) == is_person]

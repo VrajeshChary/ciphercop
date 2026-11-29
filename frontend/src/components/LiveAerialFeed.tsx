@@ -14,6 +14,11 @@ import {
 
 interface Props {
   currentFrame: LiveTelemetryFrame | null;
+  videoFrame: LiveTelemetryFrame | null;
+  frameAgeMs: number | null;
+  deliveryMs: number | null;
+  isConnected: boolean;
+  videoPaused: boolean;
   densityHistory: Array<{ time: string; density: number; turbulence: number }>;
   fps?: number | null;
   geofenceActive?: boolean;
@@ -28,6 +33,11 @@ const VISION_MODE_LABELS: Record<'rgb' | 'low_light_clahe' | 'thermal_lut', stri
 
 export const LiveAerialFeed: React.FC<Props> = ({
   currentFrame,
+  videoFrame,
+  frameAgeMs,
+  deliveryMs,
+  isConnected,
+  videoPaused,
   densityHistory,
   fps = null,
   geofenceActive = false,
@@ -36,9 +46,15 @@ export const LiveAerialFeed: React.FC<Props> = ({
   const telemetry = currentFrame?.drone;
   const qualityGate = currentFrame?.quality_gate;
   const crowd = currentFrame?.crowd;
-  const isLowBw = currentFrame?.low_bw_mode;
-
-  const activeFrameSrc = currentFrame?.frame_base64;
+  const activeFrameSrc = videoFrame?.frame_base64;
+  const displayedPacket = videoPaused ? currentFrame : videoFrame ?? currentFrame;
+  const stale = !isConnected || frameAgeMs === null || frameAgeMs > 4000;
+  const delayed = !stale && frameAgeMs !== null && frameAgeMs >= 1500;
+  const feedStatus = stale ? 'FEED STALE / RECONNECTING' : delayed ? 'DELAYED' : 'LIVE';
+  const feedTone = stale ? 'border-rose-400/60 text-rose-200'
+    : delayed ? 'border-amber-400/60 text-amber-200' : 'border-emerald-400/55 text-emerald-200';
+  const feedDot = stale ? 'bg-rose-500'
+    : delayed ? 'bg-amber-400' : 'bg-emerald-400 motion-safe:animate-pulse';
   const activeVisionMode = crowd?.vision_mode ?? visionMode;
   const isGeofenceActive = currentFrame?.geofence_enabled ?? geofenceActive;
   const crowdLevel = crowd?.alert_level;
@@ -69,25 +85,39 @@ export const LiveAerialFeed: React.FC<Props> = ({
           </div>
           <div className="flex items-center gap-2 min-w-0">
             <span
-              title={currentFrame?.timestamp_utc ? `UTC: ${formatUtcIso(currentFrame.timestamp_utc)}` : 'Awaiting stream timestamp'}
+              title={displayedPacket?.timestamp_utc ? `UTC: ${formatUtcIso(displayedPacket.timestamp_utc)}` : 'Awaiting stream timestamp'}
               className="hidden sm:inline-block font-mono tabular-nums text-[11px] text-slate-500 px-1.5 py-0.5 rounded bg-slate-50 border border-slate-200 whitespace-nowrap"
             >
-              {formatIstTime(currentFrame?.timestamp_utc)}
+              {formatIstTime(displayedPacket?.timestamp_utc)}
             </span>
             <span
-              title={currentFrame?.source_video || 'No active video source'}
+              title={displayedPacket?.source_video || 'No active video source'}
               className="font-mono tabular-nums text-[11px] text-slate-600 truncate max-w-[140px] xl:max-w-[200px]"
             >
-              {currentFrame?.source_video ?? '—'}
+              {displayedPacket?.source_video ?? '—'}
             </span>
           </div>
         </div>
         {/* Video Screen (Fixed aspect-video container + object-contain prevents stretching across 4:3, 16:9, or custom MP4s) */}
         <div className="relative aspect-video w-full bg-slate-950 flex items-center justify-center overflow-hidden shrink-0">
           {/* HUD Overlay Pills (legible over bright daylight & dark thermal frames) */}
-          {!isLowBw && (
+          {!videoPaused && (
             <>
               <div className="absolute top-2.5 left-2.5 z-10 flex flex-wrap items-center gap-1.5 pointer-events-none select-none max-w-[66%]">
+                <span role="status" className="sr-only">{feedStatus}</span>
+                <span
+                  aria-hidden="true"
+                  className={`inline-flex flex-wrap items-center gap-x-1.5 rounded-md border bg-slate-950/90 px-2 py-0.5 text-[10px] font-mono font-semibold tabular-nums shadow-sm ${feedTone}`}
+                >
+                  <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${feedDot}`} />
+                  <span>{feedStatus}{delayed && frameAgeMs !== null ? ` (${(frameAgeMs / 1000).toFixed(1)}s)` : ''}</span>
+                  {!stale && !delayed && (
+                    <span className="whitespace-nowrap text-slate-200" title="Timestamp-to-browser latency and received video frames per second">
+                      {deliveryMs === null ? '—' : Math.round(deliveryMs)} ms · {fps?.toFixed(1) ?? '—'} FPS
+                    </span>
+                  )}
+                </span>
+
                 <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-slate-950/75 backdrop-blur-sm border border-white/15 text-slate-100 text-[10px] font-mono tabular-nums font-semibold shadow-sm whitespace-nowrap">
                   <span
                     className={`w-1.5 h-1.5 rounded-full shrink-0 ${
@@ -124,22 +154,11 @@ export const LiveAerialFeed: React.FC<Props> = ({
                   </span>
                 )}
 
-                <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-slate-950/75 backdrop-blur-sm border border-white/15 text-sky-200 text-[10px] font-mono tabular-nums font-semibold shadow-sm whitespace-nowrap">
-                  <span
-                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                      fps !== null && fps !== undefined ? 'bg-emerald-400' : 'bg-slate-400'
-                    }`}
-                  />
-                  <span className="inline-block min-w-[30px] text-right font-mono tabular-nums">
-                    {fps !== null && fps !== undefined ? fps.toFixed(1) : '—'}
-                  </span>
-                  <span>FPS</span>
-                </span>
               </div>
             </>
           )}
 
-          {isLowBw ? (
+          {videoPaused ? (
             /* Low-Bandwidth Mode Explanatory Card */
             <div className="w-full h-full flex flex-col items-center justify-center p-8 text-center bg-amber-50">
               <div className="p-3 rounded-full bg-amber-100 text-amber-700 mb-3 border border-amber-200">
@@ -152,11 +171,18 @@ export const LiveAerialFeed: React.FC<Props> = ({
             </div>
           ) : (
             activeFrameSrc ? (
-              <img
-                src={activeFrameSrc}
-                alt="Processed video frame"
-                className="w-full h-full object-contain block select-none bg-slate-950"
-              />
+              <>
+                <img
+                  src={activeFrameSrc}
+                  alt={stale ? 'Last received video frame' : 'Processed video frame'}
+                  className={`w-full h-full object-contain block select-none bg-slate-950 ${stale ? 'brightness-75' : ''}`}
+                />
+                {stale && (
+                  <div className="pointer-events-none absolute bottom-2.5 left-2.5 z-10 max-w-[calc(100%_-_1.25rem)] rounded-full border border-rose-400/60 bg-slate-950/95 px-3 py-1.5 text-xs font-semibold text-rose-100 shadow-sm">
+                    Signal Interrupted — Auto-Reconnecting...
+                  </div>
+                )}
+              </>
             ) : (
               <div
                 role="status"

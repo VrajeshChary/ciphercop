@@ -32,9 +32,11 @@ RESERVED_EXTENSION = ("uav0000268_05773_v", 301, 600)
 UHD_CROSSING = ("uav0000268_05773_v", 1, 600)
 TEST_DEV_CROSSING = ("uav0000297_00000_v", 1, 146)
 TEST_DEV_NIGHT = ("uav0000119_02301_v", 1, 179)
+TEST_DEV_ROUNDABOUT = ("uav0000355_00001_v", 1, 160)
 FIELDS = ("frame", "track", "x", "y", "width", "height", "category", "truncation", "occlusion")
 GROUPS = ("small", "partial", "heavy", "any_occlusion", "small_occluded")
 FROZEN_BASELINES = {
+    "uhd-detail": "ed4c95c4333973f8ebca415d4c1f826955cdc15d42d9a4cd1231454e4e146280",
     "uhd-recovery": "963670429575b4807d6ecffe95661fb939375fc1d651b9b1f1e2958a1742fe6d",
     "intersection-precision": "9c1c9a071f28b0dfed90da4e890e8f52740db52aa66ce0fde80b5a4fcd8d5039",
     "crossing-precision": "8c2a5c6ec1f21c871b6c7cfd710a1eb83c2cd66f76351273c53b2a0c0efb5efe",
@@ -48,6 +50,7 @@ FROZEN_BASELINES = {
     "int8-1536": "351ebe688d5cc46a2575dccbb4c07c1fd50028d2684edc86462382f6cdb71e4c",
 }
 ANNOTATION_SHA256 = {
+    "uav0000355_00001_v": "a0666d7b7dd140634df7aea3d9e5f5a8891fd6e1d139092aa36184d1e115ac1b",
     "uav0000119_02301_v": "cb87d0028f5a43322aa7a345e5c9f5a00202f021c2c3ddfc2727fa0442d32945",
     "uav0000297_00000_v": "df3bdf7a688d183b5ed9117c8aff8e425109ced0d6858fc9a03b078bc977d37a",
     "uav0000268_05773_v": "0ec45408deafc855d4d1e06cddff24c002e7423f27ca28dedd0becedff978ec7",
@@ -263,6 +266,8 @@ def main():
                         help="Score the seven established scenes and a reserved MOT test-dev crossing")
     parser.add_argument("--include-testdev-night", action="store_true",
                         help="Score the eight established scenes and a reserved MOT test-dev night crossing")
+    parser.add_argument("--include-testdev-roundabout", action="store_true",
+                        help="Score the eight established scenes and a reserved MOT test-dev roundabout")
     parser.add_argument("--only-scene", help="Run a single scene from the selected suite into a separate --output directory")
     parser.add_argument("--reserved-crossing-extension", action="store_true",
                         help="Score only frames 301 through 600 of the reserved crossing")
@@ -281,7 +286,7 @@ def main():
     if args.reserved_crossing_extension and args.output is None:
         parser.error("--reserved-crossing-extension requires a separate --output directory")
     scenes = SCENES
-    include_testdev = args.include_testdev_crossing or args.include_testdev_night
+    include_testdev = args.include_testdev_crossing or args.include_testdev_night or args.include_testdev_roundabout
     if args.include_night_crossing or args.include_unseen_crossing or args.include_reserved_crossing or include_testdev:
         scenes += (HELD_OUT_CROSSING, FRESH_CROSSING, NIGHT_CROSSING)
     elif args.include_fresh_crossing:
@@ -296,6 +301,8 @@ def main():
         scenes += (RESERVED_CROSSING,)
     if args.include_testdev_night:
         scenes += (TEST_DEV_NIGHT,)
+    if args.include_testdev_roundabout:
+        scenes += (TEST_DEV_ROUNDABOUT,)
     if args.reserved_crossing_extension:
         scenes = (RESERVED_EXTENSION,)
     if args.only_scene:
@@ -310,7 +317,8 @@ def main():
                   "throughput": "visdrone-refinement", "refinement": "visdrone-crossing-precision",
                   "crossing-precision": "visdrone-intersection-precision",
                   "intersection-precision": "visdrone-uhd-recovery",
-                  "uhd-recovery": "visdrone-uhd-detail"}[args.baseline_version]
+                  "uhd-recovery": "visdrone-uhd-detail",
+                  "uhd-detail": "visdrone-heartbeat-release"}[args.baseline_version]
         args.output = Path("deliverables/verification") / folder
     args.output.mkdir(parents=True, exist_ok=True)
     baseline = args.baseline_source.read_bytes()
@@ -325,11 +333,12 @@ def main():
                         args.baseline_source.read_text(encoding="utf-8").splitlines(True),
                         fromfile="a/backend/edge_pipeline.py", tofile="b/backend/edge_pipeline.py")
     (args.output / "restore-baseline.patch").write_text("".join(diff), encoding="utf-8")
-    if args.baseline_version in {"visdrone-partial", "antigravity", "release", "throughput", "refinement", "crossing-precision", "intersection-precision", "uhd-recovery"}:
+    if args.baseline_version in {"visdrone-partial", "antigravity", "release", "throughput", "refinement", "crossing-precision", "intersection-precision", "uhd-recovery", "uhd-detail"}:
         if args.baseline_detector is None:
             parser.error(f"The {args.baseline_version} baseline requires --baseline-detector")
         frozen = args.baseline_detector.read_text(encoding="utf-8")
         accepted = {
+            "uhd-detail": {"0b620865fc436fb89b621e874dafa51eba1973d81b7f1bbf99151ef881b1bfac"},
             "uhd-recovery": {"69f0cf1f6ca463191d19374f403c2e90b273b129b886e38f9b22ad7c24e99354"},
             "intersection-precision": {"f7d290ff3a08f7c5450d4ef21606d45425858ad5b4a4bd839b992eab01482b88"},
             "crossing-precision": {"5f2a3acfc9408e56f2599374b940f5ea192501586ef957da390fb1abb24422b9"},
@@ -375,7 +384,7 @@ def main():
                     expected = "yolov8" if args.baseline_version == "pytorch960" else "yolov8-openvino-int8-cpu"
                     if args.baseline_version == "visdrone-precision":
                         expected = "visdrone-yolo11n-openvino-int8-cpu"
-                    elif args.baseline_version in {"visdrone-partial", "antigravity", "release", "throughput", "refinement", "crossing-precision", "intersection-precision", "uhd-recovery"}:
+                    elif args.baseline_version in {"visdrone-partial", "antigravity", "release", "throughput", "refinement", "crossing-precision", "intersection-precision", "uhd-recovery", "uhd-detail"}:
                         expected = "edgefirst-yolov8s-openvino-int8-cpu"
                 else:
                     src, weights, expected = production, args.candidate_weights, args.candidate_backend

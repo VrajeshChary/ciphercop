@@ -448,8 +448,111 @@ def render_crowd_flow_overlay(
         ex = int(px + np.clip(dx * 5.0 * inv_sx, -36, 36))
         ey = int(py + np.clip(dy * 5.0 * inv_sy, -36, 36))
         if abs(ex - px) + abs(ey - py) >= 4:
-            cv2.arrowedLine(frame, (px, py), (ex, ey), color, 2, tipLength=0.35)
+            cv2.arrowedLine(frame, (px, py), (ex, ey), color, 2, cv2.LINE_AA, tipLength=0.35)
     return frame
+
+
+_LABEL_INSET = 4
+_LABEL_FONT = cv2.FONT_HERSHEY_SIMPLEX
+
+
+@lru_cache(maxsize=2048)
+def _label_metrics(parts, scale):
+    sizes = [cv2.getTextSize(part, _LABEL_FONT, scale, 1) for part in parts]
+    widths = tuple(size[0][0] for size in sizes)
+    ascent = max(size[0][1] for size in sizes)
+    descent = max(size[1] for size in sizes)
+    return sum(widths) + 10 + 10 * (len(parts) - 1), ascent + descent + 4, widths, ascent
+
+
+@lru_cache(maxsize=128)
+def _pill_blend_template(width, height):
+    mask = np.zeros((height, width), dtype=np.uint8)
+    radius = (height - 1) // 2
+    left, right = radius, width - radius - 1
+    cv2.rectangle(mask, (left, 0), (right, height - 1), 255, cv2.FILLED, cv2.LINE_AA)
+    cv2.circle(mask, (left, radius), radius, 255, cv2.FILLED, cv2.LINE_AA)
+    cv2.circle(mask, (right, radius), radius, 255, cv2.FILLED, cv2.LINE_AA)
+    backing = np.full((height, width, 3), (13, 16, 22), dtype=np.uint8)
+    alpha = mask.astype(np.float32) * (.86 / 255)
+    return backing, 1 - alpha, alpha
+
+
+@lru_cache(maxsize=256)
+def _label_cell_mask(stride, width, height):
+    row = (1 << width) - 1
+    return sum(row << (dy * stride) for dy in range(height))
+
+
+class _FrameLabels:
+    """Lay out readable pills on the display buffer before painting them."""
+
+    def __init__(self, shape):
+        self.h, self.w = shape[:2]
+        scale = min(self.w / 854, self.h / 480)
+        self.font_scale = round(max(.32, min(.46, .46 * scale)), 2)
+        # Two-pixel cells keep the search cheap and leave breathing room.
+        self.stride = (self.w + 1) // 2
+        self.occupied = 0
+        self.labels = []
+        self.leaders = []
+
+    def place(self, parts, box, color=(247, 249, 252), *, inside=False):
+        width, height, widths, ascent = _label_metrics(parts, self.font_scale)
+        max_x = self.w - _LABEL_INSET - width
+        max_y = self.h - _LABEL_INSET - height
+        if max_x < _LABEL_INSET or max_y < _LABEL_INSET:
+            return None
+        x1, y1, x2, y2 = box
+        above, below = y1 - height - 3, y2 + 3
+        y_choices = (y1 + 3, above, below) if inside else (above, below, y1 + 3)
+        if not inside and above < _LABEL_INSET:
+            y_choices = (below, y1 + 3, above)
+        step = height + 4
+        xs = tuple(dict.fromkeys(
+            max(_LABEL_INSET, min(max_x, int(x)))
+            for x in (x1, x2 - width, (x1 + x2 - width) // 2, x1 - width - 3, x2 + 3)
+        ))
+        ys = tuple(dict.fromkeys(
+            max(_LABEL_INSET, min(max_y, int(y + offset)))
+            for offset in (0, -step, step, -2 * step, 2 * step)
+            for y in y_choices
+        ))
+        columns = [(x, (x - 1) // 2, (x + width + 2) // 2 - (x - 1) // 2) for x in xs]
+        for y in ys:
+            row = (y - 1) // 2
+            rows = (y + height + 2) // 2 - row
+            for x, column, cols in columns:
+                cells = _label_cell_mask(self.stride, cols, rows) << (row * self.stride + column)
+                if self.occupied & cells:
+                    continue
+                self.occupied |= cells
+                self.labels.append((x, y, width, height, parts, widths, ascent, color))
+                center_x, center_y = x + width // 2, y + height // 2
+                anchor = (int(max(x1, min(x2, center_x))), int(max(y1, min(y2, center_y))))
+                edge = (max(x, min(x + width - 1, anchor[0])), max(y, min(y + height - 1, anchor[1])))
+                if abs(edge[0] - anchor[0]) + abs(edge[1] - anchor[1]) >= 10:
+                    self.leaders.append((anchor, edge))
+                return x, y, x + width, y + height
+        return None
+
+    def draw(self, frame):
+        for anchor, edge in self.leaders:
+            cv2.line(frame, anchor, edge, (160, 177, 194), 1, cv2.LINE_AA)
+        for x, y, width, height, parts, widths, ascent, color in self.labels:
+            roi = frame[y:y + height, x:x + width]
+            backing, retain, alpha = _pill_blend_template(width, height)
+            cv2.blendLinear(roi, backing, retain, alpha, dst=roi)
+            pen = x + 5
+            baseline = y + 2 + ascent
+            for i, (part, text_width) in enumerate(zip(parts, widths)):
+                if i:
+                    # Hershey fonts cannot render the Unicode bullet.
+                    cv2.circle(frame, (pen + 5, baseline - ascent // 2), 1, color, cv2.FILLED, cv2.LINE_AA)
+                    pen += 10
+                cv2.putText(frame, part, (pen, baseline), _LABEL_FONT, self.font_scale, color, 1, cv2.LINE_AA)
+                pen += text_width
+
 
 RESTRICTED_ZONE_NORM: List[Tuple[float, float]] = [
     (0.55, 0.45),
@@ -1032,6 +1135,7 @@ class RealVideoCVPipeline:
             tracked_records: List[Dict[str, Any]] = []
             blur_boxes: List[Tuple[int, int, int, int, bool]] = []
             trail_colors: Dict[str, Tuple[int, int, int]] = {}
+            dwell_badges = []
             geofence_breaches = 0
             active_targets = [
                 t for t in watchlist.values()
@@ -1100,6 +1204,8 @@ class RealVideoCVPipeline:
                         },
                     })
                 trail_colors[tid] = (40, 40, 235) if (is_match or geofence_breach) else ((0, 180, 255) if in_zone else (220, 190, 40))
+                if in_zone:
+                    dwell_badges.append(((x1, y1, x2, y2), dwell_s, geofence_breach))
                 blur_boxes.append((*d["bbox"], is_match))
 
             self._last_crops = {tid: d["crop"] for tid, d in zip(track_ids, people) if d.get("crop") is not None and d["crop"].size > 0}
@@ -1138,17 +1244,45 @@ class RealVideoCVPipeline:
                     crowd.get("flow_angular_turbulence"),
                     cell_motion=self._cached_overlay_cells,
                 )
+            stroke = max(1, round(1.7 * min(disp_w / 854, disp_h / 480)))
             if disp_poly is not None:
-                cv2.polylines(annotated, [disp_poly], True, (40, 40, 235), 2)
-                cv2.putText(annotated, "VIP / BARRICADE ZONE", (int(disp_poly[0][0]) + 6, int(disp_poly[0][1]) + 20),
-                            cv2.FONT_HERSHEY_SIMPLEX, 0.55, (40, 40, 235), 2, cv2.LINE_AA)
+                cv2.polylines(annotated, [disp_poly], True, (40, 40, 235), stroke, cv2.LINE_AA)
             trails = ((trail_colors.get(tid, (220, 190, 40)), trail)
                       for tid, trail in self._trails.items() if len(trail) >= 2)
             for color, group in groupby(trails, key=lambda item: item[0]):
                 points = [np.asarray([point for _, point in trail], dtype=np.int32)
                           for _, trail in group]
-                cv2.polylines(annotated, points, False, color, 2, cv2.LINE_AA)
+                cv2.polylines(annotated, points, False, color, stroke, cv2.LINE_AA)
+            display_boxes = []
             for detection in detections:
                 x1, y1, x2, y2 = detection["bbox"]
-                cv2.rectangle(annotated, (int(x1 * sx), int(y1 * sy)), (int(x2 * sx), int(y2 * sy)), (200, 210, 220), 1)
+                box = (int(x1 * sx), int(y1 * sy), int(x2 * sx), int(y2 * sy))
+                display_boxes.append(box)
+                # A one-pixel stroke keeps adjacent small boxes visually distinct at 480p.
+                cv2.rectangle(annotated, box[:2], box[2:], (208, 218, 228), max(1, stroke - 1), cv2.LINE_AA)
+
+            if detections or disp_poly is not None:
+                labels = _FrameLabels(annotated.shape)
+                for box, dwell, breach in sorted(dwell_badges, key=lambda item: (-item[2], -item[1])):
+                    x1, y1, x2, y2 = box
+                    text = f"BREACH {dwell:.1f}s" if breach else f"DWELL {dwell:.1f}s"
+                    color = (219, 228, 255) if breach else (181, 228, 255)
+                    labels.place((text,), (int(x1 * sx), int(y1 * sy), int(x2 * sx), int(y2 * sy)), color, inside=True)
+                if disp_poly is not None:
+                    x1, y1 = disp_poly.min(axis=0)
+                    x2, y2 = disp_poly.max(axis=0)
+                    labels.place(("VIP / BARRICADE ZONE",), (x1, y1, x2, y2), (219, 228, 255), inside=True)
+                person_ids = iter(track_ids)
+                vehicles = []
+                for detection, box in zip(detections, display_boxes):
+                    confidence = detection.get("conf")
+                    score = () if confidence is None else (f"{confidence:.2f}",)
+                    if detection["cls_id"] == 0:
+                        tid = next(person_ids).removeprefix("TRK-").lstrip("0") or "0"
+                        labels.place((f"ID #{tid}", *score), box)
+                    else:
+                        vehicles.append((score, box))
+                for score, box in vehicles:
+                    labels.place(("VEHICLE", *score), box)
+                labels.draw(annotated)
             return annotated, tracked_records, crowd, quality

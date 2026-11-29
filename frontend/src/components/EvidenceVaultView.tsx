@@ -129,7 +129,9 @@ export const EvidenceVaultView: React.FC<Props> = ({
         <div className="flex items-center gap-3 bg-slate-50 p-2.5 rounded-lg border border-slate-200">
           <div className="text-xs text-right hidden sm:block">
             <div className="text-slate-500 text-[11px]">Volatile Ring Buffer:</div>
-            <div className="font-semibold text-slate-900 measured">{ringBufferCount} / 450 frames</div>
+            <div className="font-semibold text-slate-900 font-mono tabular-nums min-w-[92px]">
+              {ringBufferCount} / 450 frames
+            </div>
           </div>
           <button
             onClick={onSealBuffer}
@@ -198,9 +200,9 @@ export const EvidenceVaultView: React.FC<Props> = ({
               <div className="font-mono text-slate-900 break-all text-[11px] bg-white p-2 rounded border border-slate-200 select-all">
                 {sealedEvidence.raw_file_sha256}
               </div>
-              <div className="text-[11px] text-slate-500">
-                File Size: <span className="font-semibold text-slate-700 measured">{sealedEvidence.raw_file_size_bytes} bytes</span> ·
-                Total Frames: <span className="font-semibold text-slate-700 measured">{sealedEvidence.total_frames_sealed}</span>
+              <div className="text-[11px] text-slate-500 font-mono tabular-nums">
+                File Size: <span className="font-semibold text-slate-700">{sealedEvidence.raw_file_size_bytes} bytes</span> ·
+                Total Frames: <span className="font-semibold text-slate-700">{sealedEvidence.total_frames_sealed}</span>
               </div>
             </div>
 
@@ -218,7 +220,7 @@ export const EvidenceVaultView: React.FC<Props> = ({
             </div>
           </div>
 
-          <p className="text-sm text-slate-600">
+          <p className="text-sm text-slate-600 font-mono tabular-nums">
             Unsigned integrity report · {sealedEvidence.total_frames_sealed} frames over {sealedEvidence.buffer_duration_seconds.toFixed(3)} seconds of ingestion.
           </p>
 

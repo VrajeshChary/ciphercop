@@ -623,13 +623,13 @@ export const ForensicsDrawer: React.FC<Props> = ({
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-[11px] measured">
                     <div className="bg-[var(--color-paper-2)] p-2.5 rounded-[var(--radius-card)] border border-[var(--color-rule)]">
                       <div className="text-[var(--color-muted)] text-[10px]">SHA-256 of frame digests</div>
-                      <div className="text-[var(--color-cool)] font-medium truncate mt-0.5">
+                      <div className="text-[var(--color-cool)] font-medium font-mono tabular-nums truncate mt-0.5">
                         {sealedEvidence.merkle_root_sha256}
                       </div>
                     </div>
                     <div className="bg-[var(--color-paper-2)] p-2.5 rounded-[var(--radius-card)] border border-[var(--color-rule)]">
                       <div className="text-[var(--color-muted)] text-[10px]">Chained forensic ledger hash</div>
-                      <div className="text-[var(--color-ok)] font-medium truncate mt-0.5">
+                      <div className="text-[var(--color-ok)] font-medium font-mono tabular-nums truncate mt-0.5">
                         {sealedEvidence.chained_ledger_sha256}
                       </div>
                     </div>
@@ -735,13 +735,13 @@ export const ForensicsDrawer: React.FC<Props> = ({
                       {tgt.thumbnail_b64 ? (
                         <img src={tgt.thumbnail_b64} alt={tgt.target_name} className="w-full h-full object-cover" />
                       ) : (
-                        <span className="measured font-medium text-[var(--color-cool)] text-xs">{tgt.target_id}</span>
+                        <span className="font-mono tabular-nums font-medium text-[var(--color-cool)] text-xs">{tgt.target_id}</span>
                       )}
                     </div>
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center justify-between">
                         <span className="font-medium text-[var(--color-ink)] truncate text-xs">{tgt.target_name}</span>
-                        <span className="text-[10px] text-[var(--color-cool)] measured ml-1">{tgt.target_id}</span>
+                        <span className="text-[10px] text-[var(--color-cool)] font-mono tabular-nums ml-1">{tgt.target_id}</span>
                       </div>
                       <div className="text-[11px] text-[var(--color-muted)] mt-0.5 truncate">
                         {tgt.upper_color} · {tgt.lower_color}

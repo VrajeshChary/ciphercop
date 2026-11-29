@@ -2,7 +2,7 @@ import numpy as np
 import cv2
 
 from backend.aerial_detector import AerialPersonDetector
-from backend.edge_pipeline import blur_non_target_bystanders
+from backend.edge_pipeline import _FrameLabels, blur_non_target_bystanders
 
 
 def state():
@@ -88,3 +88,35 @@ def test_cached_mask_kernels_match_the_previous_privacy_blur():
     expected[10:46, 15:45] = cv2.GaussianBlur(frame[10:46, 15:45], (31, 31), 12)
     actual = blur_non_target_bystanders(frame, [(15, 10, 45, 90, False)])
     np.testing.assert_allclose(actual, expected, atol=2)
+
+
+def test_live_labels_clamp_and_separate_pills_at_frame_edges():
+    labels = _FrameLabels((480, 854, 3))
+    boxes = [(0, 0, 17, 20)] * 3 + [(842, 465, 854, 480)] * 3
+    placements = [labels.place((f"ID #{i}", "0.87"), box) for i, box in enumerate(boxes)]
+    assert all(placement is not None for placement in placements)
+    for i, (left, top, right, bottom) in enumerate(placements):
+        assert 4 <= left < right <= 850
+        assert 4 <= top < bottom <= 476
+        for x1, y1, x2, y2 in placements[:i]:
+            assert right <= x1 or x2 <= left or bottom <= y1 or y2 <= top
+
+
+def test_live_label_pill_blends_dark_backing_on_bright_and_dark_frames():
+    labels = _FrameLabels((480, 854, 3))
+    left, top, right, bottom = labels.place(("BREACH 3.2s",), (0, 0, 17, 20), inside=True)
+    for level in (255, 35):
+        frame = np.full((480, 854, 3), level, dtype=np.uint8)
+        labels.draw(frame)
+        assert np.all(frame[0, :] == level)
+        roi = frame[top:bottom, left:right]
+        assert np.median(roi) < 85
+        text_interior = roi[2:-2, 5:-5]
+        assert np.count_nonzero(text_interior > 230) > 25
+
+    confidence_labels = _FrameLabels((480, 854, 3))
+    left, top, right, bottom = confidence_labels.place(("ID #14", "0.87"), (0, 0, 17, 20))
+    frame = np.zeros((480, 854, 3), dtype=np.uint8)
+    confidence_labels.draw(frame)
+    id_width = cv2.getTextSize("ID #14", cv2.FONT_HERSHEY_SIMPLEX, confidence_labels.font_scale, 1)[0][0]
+    assert np.count_nonzero(frame[top:bottom, left + 15 + id_width:right - 5] > 205) > 10

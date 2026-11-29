@@ -1,0 +1,35 @@
+--- a/backend/edge_pipeline.py
++++ b/backend/edge_pipeline.py
+@@ -565,21 +565,12 @@
+         self._reader_stop = None
+         self._frame_queue = None
+ 
+-    def stop(self, shutdown_workers: bool = False) -> None:
+-        """Signal the reader stop event, join the daemon thread, and release VideoCapture."""
++    def close(self) -> None:
++        """Stop background reader thread before releasing VideoCapture."""
+         with self.lock:
+             self._stop_reader()
+             if self.cap is not None:
+                 self.cap.release()
+-                self.cap = None
+-            self.pending_frame = None
+-            if shutdown_workers and self.motion_worker is not None:
+-                self.motion_worker.shutdown(wait=False, cancel_futures=True)
+-                self.motion_worker = None
+-
+-    def close(self, shutdown_workers: bool = False) -> None:
+-        """Stop background reader thread before releasing VideoCapture."""
+-        self.stop(shutdown_workers=shutdown_workers)
+ 
+     def _start_reader(self):
+         self._stop_reader()
+@@ -666,8 +657,6 @@
+             self._stop_reader()
+             if self.cap is not None:
+                 self.cap.release()
+-            if self.motion_worker is None and self.aerial_person_detector is not None:
+-                self.motion_worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="crowd-motion")
+             self.cap = candidate
+             self.video_source = source
+             self.pending_frame = first_frame

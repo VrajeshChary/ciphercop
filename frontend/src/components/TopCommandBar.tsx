@@ -30,6 +30,7 @@ interface Props {
   lowBwMode: boolean;
   isSealing?: boolean;
   isResetting?: boolean;
+  isTogglingLowBw?: boolean;
   onToggleLowBw: () => void;
   onOpenSealModal: () => void;
   activeTab: 'operations' | 'alerts' | 'vault' | 'watchlist';
@@ -52,6 +53,7 @@ export const TopCommandBar: React.FC<Props> = ({
   lowBwMode,
   isSealing = false,
   isResetting = false,
+  isTogglingLowBw = false,
   onToggleLowBw,
   onOpenSealModal,
   activeTab,
@@ -70,6 +72,9 @@ export const TopCommandBar: React.FC<Props> = ({
   const [sourceError, setSourceError] = useState('');
   const [isUploading, setIsUploading] = useState(false);
   const [isSwitchingSource, setIsSwitchingSource] = useState(false);
+  const [isTogglingFlow, setIsTogglingFlow] = useState(false);
+  const [isTogglingGeofence, setIsTogglingGeofence] = useState(false);
+  const [isChangingVision, setIsChangingVision] = useState(false);
   const [geofenceEnabled, setGeofenceEnabled] = useState(false);
   const [flowOverlayEnabled, setFlowOverlayEnabled] = useState(true);
   const [visionMode, setVisionMode] = useState<'rgb' | 'low_light_clahe' | 'thermal_lut'>('rgb');
@@ -78,6 +83,8 @@ export const TopCommandBar: React.FC<Props> = ({
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const handleToggleFlowOverlay = useCallback(async () => {
+    if (isTogglingFlow) return;
+    setIsTogglingFlow(true);
     try {
       const res = await fetch('/api/v1/media/flow_overlay', { method: 'POST' });
       if (!res.ok) {
@@ -87,11 +94,15 @@ export const TopCommandBar: React.FC<Props> = ({
       setFlowOverlayEnabled(Boolean(data.show_flow_overlay));
     } catch (err: unknown) {
       onNotify?.('error', errorMessage(err, 'Could not toggle optical-flow overlay'));
+    } finally {
+      setIsTogglingFlow(false);
     }
-  }, [onNotify]);
+  }, [isTogglingFlow, onNotify]);
 
   const handleVisionModeChange = useCallback(async (mode: 'rgb' | 'low_light_clahe' | 'thermal_lut') => {
+    if (isChangingVision) return;
     const prev = visionMode;
+    setIsChangingVision(true);
     setVisionMode(mode);
     onVisionModeChange?.(mode);
     try {
@@ -105,10 +116,14 @@ export const TopCommandBar: React.FC<Props> = ({
       setVisionMode(prev);
       onVisionModeChange?.(prev);
       onNotify?.('error', errorMessage(err, 'Could not change vision mode'));
+    } finally {
+      setIsChangingVision(false);
     }
-  }, [visionMode, onNotify, onVisionModeChange]);
+  }, [isChangingVision, visionMode, onNotify, onVisionModeChange]);
 
   const handleToggleGeofence = useCallback(async () => {
+    if (isTogglingGeofence) return;
+    setIsTogglingGeofence(true);
     try {
       const res = await fetch('/api/v1/media/geofence', { method: 'POST' });
       if (!res.ok) {
@@ -120,8 +135,10 @@ export const TopCommandBar: React.FC<Props> = ({
       onGeofenceChange?.(enabled);
     } catch (err: unknown) {
       onNotify?.('error', errorMessage(err, 'Could not toggle geofence'));
+    } finally {
+      setIsTogglingGeofence(false);
     }
-  }, [onNotify, onGeofenceChange]);
+  }, [isTogglingGeofence, onNotify, onGeofenceChange]);
 
   // Fetch media sources
   const fetchSources = useCallback(async () => {
@@ -136,10 +153,10 @@ export const TopCommandBar: React.FC<Props> = ({
       if (active) setActiveSource(active.filename);
     } catch (err: unknown) {
       const msg = errorMessage(err, 'Could not refresh media sources');
-      console.warn('[TopCommandBar:fetchSources]', msg);
       setSourceError('Sources unavailable');
+      onNotify?.('warning', msg);
     }
-  }, []);
+  }, [onNotify]);
 
   useEffect(() => {
     let active = true;
@@ -199,18 +216,22 @@ export const TopCommandBar: React.FC<Props> = ({
       } else if (key === 'g') {
         handleToggleGeofence();
       } else if (key === 'l') {
-        onToggleLowBw();
+        if (!isTogglingLowBw) {
+          onToggleLowBw();
+        }
       } else if (key === 'v') {
         const order: Array<'rgb' | 'low_light_clahe' | 'thermal_lut'> = ['rgb', 'low_light_clahe', 'thermal_lut'];
         const next = order[(order.indexOf(visionMode) + 1) % order.length];
         handleVisionModeChange(next);
       } else if (key === 'r') {
         if (!isResetting) {
+          setSourceError('');
           setGeofenceEnabled(false);
           onGeofenceChange?.(false);
           onResetDemo?.();
         }
       } else if (key === 'm') {
+        setShowShortcutLegend(false);
         setShowMetricsModal(prev => !prev);
       }
     };
@@ -219,6 +240,7 @@ export const TopCommandBar: React.FC<Props> = ({
   }, [
     visionMode,
     isResetting,
+    isTogglingLowBw,
     showMetricsModal,
     showShortcutLegend,
     onToggleLowBw,
@@ -375,7 +397,7 @@ export const TopCommandBar: React.FC<Props> = ({
                 </option>
               ))}
               {activeSource.startsWith('webcam:') || activeSource.toLowerCase().startsWith('rtsp') ? (
-                <option value={activeSource}>LIVE: {activeSource}</option>
+                <option value={activeSource}>Active source: {activeSource}</option>
               ) : null}
               <option value="__LIVE_WEBCAM__">Live Cam / RTSP (Webcam 0)</option>
               <option value="__LIVE_RTSP__">Live RTSP Stream URL...</option>
@@ -411,7 +433,9 @@ export const TopCommandBar: React.FC<Props> = ({
         <div className="flex items-center gap-1 pr-2 border-r border-slate-200/80 shrink-0 whitespace-nowrap">
           <button
             onClick={handleToggleFlowOverlay}
-            className={`flex items-center gap-1 px-1.5 py-1 rounded-md border text-[11px] font-medium transition-colors ${
+            disabled={isTogglingFlow}
+            aria-busy={isTogglingFlow}
+            className={`flex items-center gap-1 px-1.5 py-1 rounded-md border text-[11px] font-medium transition-colors disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
               flowOverlayEnabled
                 ? 'bg-cyan-50 text-cyan-800 border-cyan-300'
                 : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
@@ -424,7 +448,9 @@ export const TopCommandBar: React.FC<Props> = ({
 
           <button
             onClick={handleToggleGeofence}
-            className={`flex items-center gap-1 px-1.5 py-1 rounded-md border text-[11px] font-medium transition-colors ${
+            disabled={isTogglingGeofence}
+            aria-busy={isTogglingGeofence}
+            className={`flex items-center gap-1 px-1.5 py-1 rounded-md border text-[11px] font-medium transition-colors disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
               geofenceEnabled
                 ? 'bg-red-50 text-red-700 border-red-300'
                 : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
@@ -437,7 +463,9 @@ export const TopCommandBar: React.FC<Props> = ({
 
           <button
             onClick={onToggleLowBw}
-            className={`flex items-center gap-1 px-1.5 py-1 rounded-md border text-[11px] font-medium transition-colors ${
+            disabled={isTogglingLowBw}
+            aria-busy={isTogglingLowBw}
+            className={`flex items-center gap-1 px-1.5 py-1 rounded-md border text-[11px] font-medium transition-colors disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
               lowBwMode
                 ? 'bg-amber-50 text-amber-800 border-amber-300'
                 : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
@@ -452,7 +480,9 @@ export const TopCommandBar: React.FC<Props> = ({
             <select
               value={visionMode}
               onChange={(e) => handleVisionModeChange(e.target.value as 'rgb' | 'low_light_clahe' | 'thermal_lut')}
-              className="bg-transparent text-[11px] text-slate-800 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 rounded cursor-pointer"
+              disabled={isChangingVision}
+              aria-busy={isChangingVision}
+              className="bg-transparent text-[11px] text-slate-800 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 rounded cursor-pointer disabled:opacity-50"
               title="Vision Mode (Shortcut: V)"
               aria-label="Vision Mode (Shortcut: V)"
             >
@@ -486,8 +516,11 @@ export const TopCommandBar: React.FC<Props> = ({
           </div>
 
           <button
-            onClick={() => setShowMetricsModal(true)}
-            className="flex items-center gap-1 px-1.5 py-1 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-[11px] font-medium transition-colors"
+            onClick={() => {
+              setShowShortcutLegend(false);
+              setShowMetricsModal(true);
+            }}
+            className="flex items-center gap-1 px-1.5 py-1 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
             title="Metrics & Benchmarks (Shortcut: M)"
           >
             <Activity className="w-3 h-3 text-blue-600 shrink-0" />
@@ -498,13 +531,14 @@ export const TopCommandBar: React.FC<Props> = ({
             <button
               onClick={() => {
                 if (isResetting) return;
+                setSourceError('');
                 setGeofenceEnabled(false);
                 onGeofenceChange?.(false);
                 onResetDemo();
               }}
               disabled={isResetting}
               aria-busy={isResetting}
-              className="px-1.5 py-1 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-[11px] font-medium transition-colors disabled:opacity-50 flex items-center gap-1"
+              className="px-1.5 py-1 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-[11px] font-medium transition-colors disabled:opacity-50 flex items-center gap-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
               title="1-Click Demo Reset (Shortcut: R)"
             >
               {isResetting && <Loader2 className="w-3 h-3 animate-spin shrink-0" />}
@@ -651,7 +685,7 @@ export const TopCommandBar: React.FC<Props> = ({
               <div className="p-3 rounded border border-slate-200 bg-slate-50">
                 <div className="text-[11px] text-slate-500">Automated Verification</div>
                 <div className="text-base font-semibold font-mono tabular-nums text-emerald-700 mt-0.5">
-                  53 Pytest Passing
+                  60 Pytest Passing
                 </div>
                 <div className="text-[11px] text-slate-500 mt-0.5">
                   10/10 Full-Stack &amp; Replay Verified

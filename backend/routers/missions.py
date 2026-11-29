@@ -21,7 +21,7 @@ from backend.schemas import (
     HandoverRequest,
     PurgeResponse,
 )
-from backend.security import validate_image_bytes, validate_safe_id
+from backend.security import MAX_WATCHLIST_IMAGE_BYTES, validate_image_bytes, validate_safe_id
 from backend.state import (
     HAS_REPORTLAB,
     MEDIA_DIR,
@@ -373,7 +373,7 @@ async def add_watchlist_target(
     color_profile = None
     img = None
     if file:
-        content = await file.read()
+        content = await file.read(MAX_WATCHLIST_IMAGE_BYTES + 1)
         validate_image_bytes(content)
         try:
             nparr = np.frombuffer(content, np.uint8)

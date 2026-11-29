@@ -8,7 +8,7 @@ from fastapi.responses import FileResponse, Response
 from backend.routers.auth import get_current_user
 from backend.schemas import ErrorResponse
 from backend.security import enforce_upload_stream_size, seal_rate_limiter, validate_safe_id
-from backend.state import HAS_REPORTLAB, audit_logger, db, generate_bsa63_pdf, get_vault
+from backend.state import HAS_REPORTLAB, audit_logger, generate_bsa63_pdf, get_db, get_vault
 
 router = APIRouter(tags=["forensics"])
 
@@ -32,7 +32,7 @@ def seal_evidence(request: Request, mission_id: str, evidence_id: str, notes: st
             notes=clean_notes,
         )
         bundle_path = os.path.join(vault.storage_dir, cert["storage_files"]["original_file"])
-        db.save_sealed_record(cert, file_path=bundle_path)
+        get_db().save_sealed_record(cert, file_path=bundle_path)
         if HAS_REPORTLAB:
             pdf_path = os.path.join(vault.storage_dir, f"{evidence_id}_BSA63.pdf")
             generate_bsa63_pdf(cert, pdf_path)
