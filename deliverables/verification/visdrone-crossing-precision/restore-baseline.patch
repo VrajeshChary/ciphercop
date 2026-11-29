@@ -1,0 +1,30 @@
+--- a/backend/edge_pipeline.py
++++ b/backend/edge_pipeline.py
+@@ -692,15 +692,9 @@
+                     rows = results[0].boxes.data.cpu().numpy() if results else ()
+                 if len(rows):
+                     distant_people = False
+-                    wide_distant_people = False
+                     if motion_active:
+-                        people_rows = rows[rows[:, 5] == 0]
+-                        heights = people_rows[:, 3] - people_rows[:, 1]
++                        heights = rows[rows[:, 5] == 0, 3] - rows[rows[:, 5] == 0, 1]
+                         distant_people = len(heights) >= 6 and np.count_nonzero(heights < 24) >= .6 * len(heights)
+-                        if distant_people:
+-                            tiny = heights < 26
+-                            widths = people_rows[:, 2] - people_rows[:, 0]
+-                            wide_distant_people = np.count_nonzero(tiny & (widths > heights)) > .5 * np.count_nonzero(tiny)
+                     for row in rows:
+                         coords = row[:4]
+                         conf, cls_id = float(row[4]), int(row[5])
+@@ -710,10 +704,6 @@
+                         x1, y1 = max(0, int(coords[0])), max(0, int(coords[1]))
+                         x2, y2 = min(w, int(coords[2])), min(h, int(coords[3]))
+                         if distant_people and cls_id == 0 and y2 - y1 < 26:
+-                            # Limit shape rejection to scenes with consistent wide,
+-                            # distant proposals. Upright views can have narrow people.
+-                            if wide_distant_people and x2 - x1 <= y2 - y1:
+-                                continue
+                             if y2 - y1 < 20 and round(conf, 3) < .36:
+                                 continue
+                             # Very small boxes tend to be too wide after the

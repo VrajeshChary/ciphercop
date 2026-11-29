@@ -9,7 +9,7 @@ GarudaSense — Dataset Links & Metadata (CipherCop 2026 Track 1)
 
 2. Upstream VisDrone2019-MOT-val Source (for reproducing 4-scene benchmark):
    - Pinned Mirror: https://huggingface.co/datasets/huseyincavus/visdrone2019-mot/tree/46a3dc80661a98deb796d886fef52042190ffbf1/VisDrone2019-MOT-val/VisDrone2019-MOT-val
-   - Evaluated Sequences: uav0000086_00000_v, uav0000339_00001_v, uav0000137_00458_v (held-out), uav0000305_00000_v
+   - Release evaluation: uav0000086_00000_v, uav0000339_00001_v, uav0000137_00458_v, uav0000305_00000_v, uav0000117_02622_v (reserved night crossing)
 
 3. Packaged Dataset Archive:
    - deliverables/GarudaSense_Dataset_HacksmithsUnited.zip (27,584,609 B)

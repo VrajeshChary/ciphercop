@@ -7,12 +7,9 @@
 
 ## Stage 1 — Evaluation: Scalability & Unit Economics (ISB & IIIT-H Focus)
 
-- **Zero Cloud GPU Cost per Drone:** Runs **100% offline on standard CPU** (`edgefirst-yolov8s-openvino-int8-cpu`) at **17.92 FPS** on `VisDrone-val-uav0000086_00000_v` (`14.71 FPS` on `uav0000339_00001_v`) with 3rd-frame Farneback optical-flow crowd overlay enabled. Eliminates cloud GPU inference egress fees (~₹0 cloud inference opex per flight hour).
-- **>99% Backhaul Bandwidth Savings:** 4G Low-Bandwidth Telemetry Mode compresses stream bandwidth from `1,164–1,344 kB/s` down to **`4.16–6.00 kB/s`** (GeoJSON + crowd physics + Quality-Gate metadata), keeping command links alive during mega-event cellular congestion.
-- **Horizontal Scaling at TGICCC:**
-  - **10 Drones:** `~55–60 kB/s` aggregate Low-BW telemetry (`<0.5 Mbps`); fits on a single 8-core TGICCC edge node or 10 edge laptops.
-  - **50 Drones:** `~275–300 kB/s` aggregate Low-BW telemetry (`~2.4 Mbps`); 5× CPU edge workers feeding one centralized FastAPI/SQLite/Vault gateway.
-  - **100 Drones:** `~550–600 kB/s` aggregate Low-BW telemetry (`<5 Mbps`); 10× containerized edge nodes (`Dockerfile` / `docker-compose.yml`) behind TGICCC's internal LAN with horizontal SQLite/PostgreSQL sharding.
+- **Local inference.** The default aerial model runs on the gateway CPU. [Release benchmark](../deliverables/verification/visdrone-release/README.md)
+- **Measured replay bandwidth.** The recorded four-clip live replay sent 203.91–1,009.01 kB/s with video and 11.29–12.85 kB/s in telemetry-only mode. [QA report](QA_TEST_REPORT.md)
+- **Capacity planning.** At the recorded payload rate, 10, 50 and 100 streams would produce approximately 0.90–1.03, 4.52–5.14 and 9.03–10.28 Mbps before transport overhead. Gateway concurrency and CPU capacity require separate load tests.
 
 ---
 

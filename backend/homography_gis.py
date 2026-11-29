@@ -28,7 +28,7 @@ def validate_telemetry_kinematics(
             "reason": "Non-finite telemetry value",
             "implied_speed_mps": None,
         }
-    if not (-90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0 and 0.0 < alt_m <= 500.0 and -90.0 <= pitch_deg <= 0.0):
+    if not (-90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0 and 0.0 <= alt_m <= 5000.0 and -90.0 <= pitch_deg <= 90.0):
         return {
             "valid": False,
             "status": "GPS_ANOMALY_HOLD",

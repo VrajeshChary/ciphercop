@@ -1,0 +1,108 @@
+{
+  "uav0000268_05773_v": {
+    "before": {
+      "tp": 0,
+      "fp": 0,
+      "fn": 908,
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "labeled": 908,
+      "first": 301,
+      "last": 600,
+      "frames": 300,
+      "seconds": 27.06187999987742,
+      "fps": 11.085704319188427,
+      "groups": {
+        "small": {
+          "hit": 0,
+          "labeled": 33,
+          "recall": 0.0
+        },
+        "partial": {
+          "hit": 0,
+          "labeled": 313,
+          "recall": 0.0
+        },
+        "heavy": {
+          "hit": 0,
+          "labeled": 145,
+          "recall": 0.0
+        },
+        "any_occlusion": {
+          "hit": 0,
+          "labeled": 458,
+          "recall": 0.0
+        },
+        "small_occluded": {
+          "hit": 0,
+          "labeled": 33,
+          "recall": 0.0
+        }
+      },
+      "detector": "edgefirst-yolov8s-openvino-int8-cpu",
+      "frame_methods": {
+        "detector": 100,
+        "optical_flow_and_patch_check": 200
+      },
+      "torch_threads": 10,
+      "opencv_threads": 1,
+      "torch": "2.10.0+cpu",
+      "ultralytics": "8.4.21",
+      "opencv": "4.13.0"
+    },
+    "after": {
+      "tp": 0,
+      "fp": 0,
+      "fn": 908,
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "labeled": 908,
+      "first": 301,
+      "last": 600,
+      "frames": 300,
+      "seconds": 25.79326780003612,
+      "fps": 11.630941931273242,
+      "groups": {
+        "small": {
+          "hit": 0,
+          "labeled": 33,
+          "recall": 0.0
+        },
+        "partial": {
+          "hit": 0,
+          "labeled": 313,
+          "recall": 0.0
+        },
+        "heavy": {
+          "hit": 0,
+          "labeled": 145,
+          "recall": 0.0
+        },
+        "any_occlusion": {
+          "hit": 0,
+          "labeled": 458,
+          "recall": 0.0
+        },
+        "small_occluded": {
+          "hit": 0,
+          "labeled": 33,
+          "recall": 0.0
+        }
+      },
+      "detector": "edgefirst-yolov8s-openvino-int8-cpu",
+      "frame_methods": {
+        "detector": 100,
+        "optical_flow_and_patch_check": 200
+      },
+      "torch_threads": 10,
+      "opencv_threads": 1,
+      "torch": "2.10.0+cpu",
+      "ultralytics": "8.4.21",
+      "opencv": "4.13.0"
+    },
+    "recovered": 0,
+    "lost": 0
+  }
+}

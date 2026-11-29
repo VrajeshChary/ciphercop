@@ -1,5 +1,6 @@
 """Generate 300 DPI dark-tactical charts and architecture diagram for the GarudaSense pitch deck."""
 
+import json
 from pathlib import Path
 
 import matplotlib
@@ -11,6 +12,8 @@ import numpy as np
 
 OUT_DIR = Path(__file__).resolve().parent.parent / "deliverables" / "charts"
 OUT_DIR.mkdir(parents=True, exist_ok=True)
+BENCHMARK = OUT_DIR.parent / "verification" / "visdrone-release" / "metrics.json"
+SCENE_NAMES = ["Court", "Original road", "Third crossing", "Fourth crossing", "Night crossing"]
 
 BG = "#0B1220"
 CARD = "#111C33"
@@ -35,23 +38,19 @@ plt.rcParams.update({
 
 
 def make_fps_chart() -> None:
-    labels = [
-        "GarudaSense\n(uav0000086 Court)",
-        "GarudaSense\n(uav0000339 Road)",
-        "CSRNet\n(Academic Baseline)",
-        "DA-Net\n(Academic Baseline)",
-    ]
-    values = [17.92, 14.71, 3.92, 2.52]
-    colors = [CYAN, TEAL, AMBER, CRIMSON]
+    results = json.loads(BENCHMARK.read_text(encoding="utf-8"))
+    labels = [name.replace(" crossing", "\ncrossing").replace(" road", "\nroad") for name in SCENE_NAMES]
+    values = [profiles["after"]["fps"] for profiles in results.values()]
+    colors = [CYAN, TEAL, CYAN, TEAL, AMBER]
 
     fig, ax = plt.subplots(figsize=(7.2, 4.3), dpi=300)
     bars = ax.bar(labels, values, color=colors, width=0.54, edgecolor="#0F172A", linewidth=1.2, zorder=3)
     ax.axhline(14.0, color=TEAL, linestyle="--", linewidth=1.3, alpha=0.85, zorder=2)
-    ax.text(3.38, 14.45, "TGICCC Real-Time Target (14.0 FPS)", color=TEAL, fontsize=8.5, ha="right", fontweight="bold")
+    ax.text(4.38, 14.45, "14 FPS target", color=TEAL, fontsize=8.5, ha="right", fontweight="bold")
 
     ax.set_ylabel("Throughput (CPU FPS)", fontsize=10, fontweight="bold")
-    ax.set_title("CPU Throughput: GarudaSense (with Optical-Flow) vs. Baselines", fontsize=11.5, fontweight="bold", pad=12)
-    ax.set_ylim(0, 21.5)
+    ax.set_title("CPU Processing Throughput by Scene", fontsize=11.5, fontweight="bold", pad=12)
+    ax.set_ylim(0, max(21.5, max(values) + 4))
     ax.grid(axis="y", color=BORDER, linestyle=":", linewidth=0.9, zorder=0)
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
@@ -75,22 +74,22 @@ def make_fps_chart() -> None:
 
 def make_bandwidth_chart() -> None:
     clips = ["uav0000086_00000_v\n(Court Crowd)", "uav0000339_00001_v\n(Urban Crossing)"]
-    full_hd = [1344.0, 1164.0]
-    low_bw = [5.46, 4.57]
+    full_hd = [1009.01, 685.45]
+    low_bw = [12.21, 12.85]
 
     x = np.arange(len(clips))
     width = 0.34
 
     fig, ax = plt.subplots(figsize=(7.2, 4.3), dpi=300)
     b1 = ax.bar(x - width / 2, full_hd, width, label="Full HD Video + Telemetry", color=CRIMSON, zorder=3)
-    b2 = ax.bar(x + width / 2, low_bw, width, label="GarudaSense 4G Low-BW (4.16–6.00 kB/s)", color=CYAN, zorder=3)
+    b2 = ax.bar(x + width / 2, low_bw, width, label="Telemetry only", color=CYAN, zorder=3)
 
     ax.set_yscale("log")
     ax.set_ylim(1, 5000)
     ax.set_xticks(x)
     ax.set_xticklabels(clips, fontsize=9.5, fontweight="bold")
     ax.set_ylabel("Stream Bandwidth (kB/s, log scale)", fontsize=10, fontweight="bold")
-    ax.set_title("4G Congestion Survival: >99% Bandwidth Reduction", fontsize=11.5, fontweight="bold", pad=12)
+    ax.set_title("Measured WebSocket Payload", fontsize=11.5, fontweight="bold", pad=12)
     ax.grid(axis="y", which="both", color=BORDER, linestyle=":", linewidth=0.8, zorder=0)
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
@@ -98,8 +97,8 @@ def make_bandwidth_chart() -> None:
 
     for bar, val in zip(b1, full_hd):
         ax.text(bar.get_x() + bar.get_width() / 2, val * 1.18, f"{val:,.0f} kB/s", ha="center", va="bottom", fontsize=9, fontweight="bold", color=CRIMSON)
-    for bar, val in zip(b2, low_bw):
-        ax.text(bar.get_x() + bar.get_width() / 2, val * 1.25, f"{val:.2f} kB/s\n(-99.6%)", ha="center", va="bottom", fontsize=8.5, fontweight="bold", color=TEAL)
+    for bar, val, full in zip(b2, low_bw, full_hd):
+        ax.text(bar.get_x() + bar.get_width() / 2, val * 1.25, f"{val:.2f} kB/s\n(-{100*(1-val/full):.1f}%)", ha="center", va="bottom", fontsize=8.5, fontweight="bold", color=TEAL)
 
     fig.tight_layout()
     fig.savefig(OUT_DIR / "chart_bandwidth_savings.png", dpi=300, facecolor=BG)
@@ -107,14 +106,10 @@ def make_bandwidth_chart() -> None:
 
 
 def make_visdrone_chart() -> None:
-    scenes = [
-        "uav0000086\n(Court)",
-        "uav0000339\n(Crossing)",
-        "uav0000137\n(Held-Out)",
-        "uav0000305\n(<12px Crowd)",
-    ]
-    precision = [83.73, 67.43, 65.81, 15.75]
-    recall = [79.53, 58.84, 79.11, 52.90]
+    results = json.loads(BENCHMARK.read_text(encoding="utf-8"))
+    scenes = [name.replace(" crossing", "\ncrossing").replace(" road", "\nroad") for name in SCENE_NAMES]
+    precision = [100 * profiles["after"]["precision"] for profiles in results.values()]
+    recall = [100 * profiles["after"]["recall"] for profiles in results.values()]
 
     x = np.arange(len(scenes))
     width = 0.35
@@ -138,15 +133,6 @@ def make_visdrone_chart() -> None:
     for bar, val in zip(b2, recall):
         ax.text(bar.get_x() + bar.get_width() / 2, val + 1.5, f"{val:.1f}%", ha="center", va="bottom", fontsize=8.5, fontweight="bold", color=TEAL)
 
-    ax.annotate(
-        "Honest Error Analysis:\n• Cyclists/2W overlap in uav0000137/339\n• Sub-12px GSD limit in uav0000305",
-        xy=(3.0, 18),
-        xytext=(1.75, 82),
-        fontsize=8,
-        color=AMBER,
-        bbox=dict(boxstyle="round,pad=0.4", facecolor=BG, edgecolor=AMBER, lw=1.0),
-        arrowprops=dict(arrowstyle="->", color=AMBER, lw=1.1),
-    )
 
     fig.tight_layout()
     fig.savefig(OUT_DIR / "chart_visdrone_benchmarks.png", dpi=300, facecolor=BG)
@@ -204,7 +190,7 @@ def make_architecture_diagram() -> None:
                 "• Tabular Monospace Telemetry",
                 "• HITL Confirm-Before-Dispatch",
                 "• Cross-Drone Handover (UAV-02)",
-                "• 4G Low-BW (<6 kB/s) Toggle",
+                "• Telemetry-Only Mode Toggle",
                 "• Operator Hotkeys (F/G/L/V/R/M)",
             ],
         },

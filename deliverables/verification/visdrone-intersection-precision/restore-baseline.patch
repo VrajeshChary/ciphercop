@@ -1,0 +1,114 @@
+--- a/backend/edge_pipeline.py
++++ b/backend/edge_pipeline.py
+@@ -693,22 +693,15 @@
+                 if len(rows):
+                     distant_people = False
+                     wide_distant_people = False
+-                    street_riders = None
+                     if motion_active:
+                         people_rows = rows[rows[:, 5] == 0]
+                         heights = people_rows[:, 3] - people_rows[:, 1]
+-                        widths = people_rows[:, 2] - people_rows[:, 0]
+                         distant_people = len(heights) >= 6 and np.count_nonzero(heights < 24) >= .6 * len(heights)
+                         if distant_people:
+                             tiny = heights < 26
++                            widths = people_rows[:, 2] - people_rows[:, 0]
+                             wide_distant_people = np.count_nonzero(tiny & (widths > heights)) > .5 * np.count_nonzero(tiny)
+-                        if (len(heights) >= 5 and len(rows) - len(heights) >= 12
+-                                and 2 * np.count_nonzero(heights <= 34) >= len(heights)
+-                                and 3 * np.count_nonzero(widths > heights) <= len(heights)):
+-                            # Person rows precede car rows in both detector and tracking output.
+-                            detector = self.aerial_person_detector
+-                            street_riders = detector.rider_matches[detector.accepted]
+-                    for row_index, row in enumerate(rows):
++                    for row in rows:
+                         coords = row[:4]
+                         conf, cls_id = float(row[4]), int(row[5])
+                         # Apply the lower cutoff only to small person boxes in source pixels.
+@@ -730,9 +723,6 @@
+                             y1, y2 = max(0, round(y1 - dy)), min(h, round(y2 + dy))
+                         box_w = x2 - x1
+                         box_h = y2 - y1
+-                        if street_riders is not None and cls_id == 0 and 0 < box_h < 45:
+-                            if box_w >= .94 * box_h or (box_w >= .85 * box_h and street_riders[row_index]):
+-                                continue
+                         if box_w > 5 and box_h > 5:
+                             crop = frame[y1:y2, x1:x2]
+                             gray_crop = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY) if len(crop.shape) == 3 else crop
+--- a/backend/aerial_detector.py
++++ b/backend/aerial_detector.py
+@@ -79,16 +79,6 @@
+         self.adjustment = np.empty((0, 4), np.float32)
+         self.cars = np.empty((0, 6), np.float32)
+         self.previous_patches = None
+-        self.rider_boxes = None
+-        self.rider_matches = np.empty(0, bool)
+-
+-    def _source_xywh(self, positions, left, top, scale):
+-        boxes = positions.T * [self.width, self.height, self.width, self.height]
+-        boxes[:, :2] -= boxes[:, 2:] / 2
+-        if self.mirror:
+-            boxes[:, 0] = self.width - boxes[:, 0] - boxes[:, 2]
+-        boxes[:, :2] -= [left, top]
+-        return boxes / scale
+ 
+     def proposals(self, frame):
+         h, w = frame.shape[:2]
+@@ -105,34 +95,22 @@
+         classes = scores.argmax(axis=0)
+         keep = (classes < 2) | (classes == 3)
+         confidence = scores.max(axis=0)[keep]
+-        boxes = self._source_xywh(output[:4, candidates][:, keep], left, top, scale)
++        boxes = output[:4, candidates][:, keep].T * [self.width, self.height, self.width, self.height]
++        boxes[:, :2] -= boxes[:, 2:] / 2
++        if self.mirror:
++            boxes[:, 0] = self.width - boxes[:, 0] - boxes[:, 2]
++        boxes[:, :2] -= [left, top]
++        boxes /= scale
+         indices = np.asarray(cv2.dnn.NMSBoxes(boxes.tolist(), confidence.tolist(), .055, .6), dtype=int)
+         boxes[:, 2:] += boxes[:, :2]
+         boxes[:, ::2] = boxes[:, ::2].clip(0, w)
+         boxes[:, 1::2] = boxes[:, 1::2].clip(0, h)
+-        rows = np.column_stack((boxes, confidence, classes[keep]))[indices].astype(np.float32)
+-        people = rows[rows[:, 5] < 2, :4]
+-        height = people[:, 3] - people[:, 1]
+-        if (len(people) >= 5 and np.count_nonzero((rows[:, 5] == 3) & (rows[:, 4] >= .25)) >= 12
+-                and 2 * np.count_nonzero(height <= 36) >= len(people)):
+-            # EdgeFirst VisDrone classes bicycle, tricycle, awning-tricycle and motor.
+-            rider_score = np.maximum.reduce((output[6], output[10], output[11], output[13]))
+-            riders = (rider_score >= .25) & (rider_score >= np.maximum(output[4], output[5]))
+-            self.rider_boxes = self._source_xywh(output[:4, riders], left, top, scale)
+-            self.rider_boxes[:, 2:] += self.rider_boxes[:, :2]
+-        return rows
++        return np.column_stack((boxes, confidence, classes[keep]))[indices].astype(np.float32)
+ 
+     def select(self, rows, gray):
+         self.previous_patches = None
+         people = rows[(rows[:, 5] < 2) & ((rows[:, 3] - rows[:, 1]) >= 12)].copy()
+         old, self.previous = self.previous, people.copy()
+-        self.rider_matches = np.zeros(len(people), bool)
+-        if self.rider_boxes is not None and len(self.rider_boxes) and len(people):
+-            lo = np.maximum(people[:, None, :2], self.rider_boxes[None, :, :2])
+-            hi = np.minimum(people[:, None, 2:4], self.rider_boxes[None, :, 2:4])
+-            overlap = np.maximum(0, hi - lo).prod(axis=2)
+-            person_area = (people[:, 2:4] - people[:, :2]).prod(axis=1)
+-            self.rider_matches = (overlap >= .70 * person_area[:, None]).any(axis=1) & (person_area > 0)
+         previous_gray, self.gray = self.gray, gray
+         cars = rows[(rows[:, 5] == 3) & (rows[:, 4] >= .25)].copy()
+         cars[:, 5] = 2
+@@ -199,7 +177,6 @@
+         valid_people = verified[:count]
+         self.previous = moved[:count][valid_people]
+         self.accepted = self.accepted[valid_people]
+-        self.rider_matches = self.rider_matches[valid_people]
+         self.adjustment = self.adjustment[valid_people]
+         people = self.previous[self.accepted].copy()
+         people[:, :4] += self.adjustment[self.accepted]
+@@ -224,7 +201,6 @@
+             self.frames_since_detection += 1
+             self.method = "optical_flow_and_patch_check"
+             return self.verify_motion(gray)
+-        self.rider_boxes = None
+         rows = self.proposals(frame)
+         self.mirror = not self.mirror
+         self.frames_since_detection = 1

@@ -13,5 +13,6 @@ Team Hacksmiths United | 100% Offline-Safe Edge-Native Aerial Command Gateway
 
 3. TGICCC OPERATOR KEYBOARD SHORTCUTS:
    F = Toggle Crowd Optical-Flow   | G = Toggle Restricted-Zone Geofence
-   L = Toggle 4G Low-BW (<6 kB/s)  | V = Cycle Vision (RGB -> CLAHE -> Thermal)
+   L = Toggle telemetry only (11.29–12.85 kB/s in the recorded replay)
+   V = Cycle Vision (RGB -> CLAHE -> Thermal LUT)
    M = Metrics & Benchmarks Modal  | R = 1-Click Reset Demo  | ? = Shortcut Help

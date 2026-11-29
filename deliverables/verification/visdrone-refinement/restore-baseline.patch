@@ -1,0 +1,144 @@
+--- a/backend/edge_pipeline.py
++++ b/backend/edge_pipeline.py
+@@ -95,20 +95,6 @@
+ def _image_motion(prev_gray, curr_gray):
+     angular_std, mean_speed, _, _, _ = _compute_flow_and_motion(prev_gray, curr_gray)
+     return angular_std, mean_speed
+-
+-
+-def _prepare_preview(frame, previous_gray, refresh_flow):
+-    """Prepare the display and crowd-motion input independently of detection."""
+-    h, w = frame.shape[:2]
+-    scale = min(854.0 / w, 480.0 / h, 1.0)
+-    # Reuse the anti-aliased half-size image for both preview and dense motion.
+-    display_source = cv2.pyrDown(frame) if scale <= .5 else frame
+-    gray = cv2.cvtColor(cv2.resize(display_source, (320, 180), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY)
+-    motion = _compute_flow_and_motion(previous_gray, gray) if refresh_flow else None
+-    if scale == 1.0:
+-        return gray, motion, frame
+-    size = (max(1, round(w * scale)), max(1, round(h * scale)))
+-    return gray, motion, cv2.resize(display_source, size, interpolation=cv2.INTER_LINEAR)
+ 
+ 
+ def analyze_crowd_turbulence(
+@@ -703,12 +689,12 @@
+                             continue
+                         x1, y1 = max(0, int(coords[0])), max(0, int(coords[1]))
+                         x2, y2 = min(w, int(coords[2])), min(h, int(coords[3]))
+-                        if distant_people and cls_id == 0 and y2 - y1 < 26:
++                        if distant_people and cls_id == 0 and y2 - y1 < 24:
+                             if y2 - y1 < 20 and round(conf, 3) < .36:
+                                 continue
+                             # Very small boxes tend to be too wide after the
+                             # general small-person calibration.
+-                            dx, dy = .09 * (x2 - x1), .20 * (y2 - y1)
++                            dx, dy = .05 * (x2 - x1), .10 * (y2 - y1)
+                             x1, x2 = round(x1 + dx), round(x2 - dx)
+                             y1, y2 = max(0, round(y1 - dy)), min(h, round(y2 + dy))
+                         box_w = x2 - x1
+@@ -885,20 +871,25 @@
+                 if not ok or frame is None:
+                     raise RuntimeError("Video frame could not be decoded")
+             self.frame_index += 1
++            gray = cv2.cvtColor(
++                cv2.resize(frame, (320, 180), interpolation=cv2.INTER_AREA),
++                cv2.COLOR_BGR2GRAY,
++            )
++            mean_luma = round(float(np.mean(gray)), 1)
+             recompute_flow = self.prev_gray is not None and (
+                 self._cached_flow is None or (self.frame_index - 1) % 3 == 0
+             )
+-            preview_task = None
+-            if self.motion_worker is not None and self.aerial_person_detector is not None and max(frame.shape[:2]) >= 960:
+-                preview_task = self.motion_worker.submit(_prepare_preview, frame, self.prev_gray, recompute_flow)
+-            else:
+-                preview = _prepare_preview(frame, self.prev_gray, recompute_flow)
++            motion = None
++            if recompute_flow and self.motion_worker is not None and self.aerial_person_detector is not None and max(frame.shape[:2]) >= 960:
++                motion = self.motion_worker.submit(_compute_flow_and_motion, self.prev_gray, gray)
+             detections = self.detect_pedestrians(frame)
+-            gray, motion, disp_base = preview_task.result() if preview_task is not None else preview
+-            mean_luma = round(float(np.mean(gray)), 1)
+             people = [d for d in detections if d["cls_id"] == 0]
+             if motion is not None:
+-                angular_std, mean_speed, flow, mag, ang = motion
++                angular_std, mean_speed, flow, mag, ang = motion.result()
++                self._cached_flow, self._cached_mag, self._cached_ang = flow, mag, ang
++                self._cached_motion = (angular_std, mean_speed)
++            elif recompute_flow:
++                angular_std, mean_speed, flow, mag, ang = _compute_flow_and_motion(self.prev_gray, gray)
+                 self._cached_flow, self._cached_mag, self._cached_ang = flow, mag, ang
+                 self._cached_motion = (angular_std, mean_speed)
+             else:
+@@ -1023,9 +1014,15 @@
+             crowd["geofence_breaches"] = geofence_breaches
+ 
+             # Scale display/overlay/blur rendering to at most 854x480 while keeping detection coordinates intact
+-            if disp_base is not frame:
+-                disp_h, disp_w = disp_base.shape[:2]
++            disp_scale = min(854.0 / w, 480.0 / h, 1.0)
++            if disp_scale < 1.0:
++                disp_w = max(1, int(round(w * disp_scale)))
++                disp_h = max(1, int(round(h * disp_scale)))
+                 sx, sy = disp_w / float(w), disp_h / float(h)
++                # A half-size pyramid suppresses aliasing before the final
++                # display resize. Detection and crowd metrics use the source.
++                display_source = cv2.pyrDown(frame) if disp_scale <= .5 else frame
++                disp_base = cv2.resize(display_source, (disp_w, disp_h), interpolation=cv2.INTER_LINEAR)
+                 disp_blur = [
+                     (int(bx1 * sx), int(by1 * sy), int(bx2 * sx), int(by2 * sy), flag)
+                     for bx1, by1, bx2, by2, flag in blur_boxes
+@@ -1040,6 +1037,7 @@
+                 )
+             else:
+                 sx = sy = 1.0
++                disp_base = frame
+                 disp_blur = blur_boxes
+                 disp_people_boxes = [d["bbox"] for d in people]
+                 disp_poly = poly_pts
+--- a/backend/aerial_detector.py
++++ b/backend/aerial_detector.py
+@@ -78,7 +78,6 @@
+         self.accepted = np.empty(0, bool)
+         self.adjustment = np.empty((0, 4), np.float32)
+         self.cars = np.empty((0, 6), np.float32)
+-        self.previous_patches = None
+ 
+     def proposals(self, frame):
+         h, w = frame.shape[:2]
+@@ -108,7 +107,6 @@
+         return np.column_stack((boxes, confidence, classes[keep]))[indices].astype(np.float32)
+ 
+     def select(self, rows, gray):
+-        self.previous_patches = None
+         people = rows[(rows[:, 5] < 2) & ((rows[:, 3] - rows[:, 1]) >= 12)].copy()
+         old, self.previous = self.previous, people.copy()
+         previous_gray, self.gray = self.gray, gray
+@@ -163,16 +161,12 @@
+         motion, _ = backward_motion(self.gray, gray, rows, measure_camera=False, scale=self.flow_scale)
+         moved = rows.copy()
+         moved[:, :4] += np.tile(motion, (1, 2))
+-        before = self.previous_patches
+-        if before is None:
+-            before = patch_samples(self.gray, rows, scale=self.flow_scale)
+-        after = patch_samples(gray, moved, scale=self.flow_scale)
++        before, after = patch_samples(self.gray, rows, scale=self.flow_scale), patch_samples(gray, moved, scale=self.flow_scale)
+         norm = np.sqrt((before * before).sum(axis=1) * (after * after).sum(axis=1))
+         verified = (before * after).sum(axis=1) >= .55 * np.maximum(1, norm)
+         # A box that leaves the image cannot use replicated border pixels as evidence.
+         centers = (moved[:, :2] + moved[:, 2:4]) * (0.5 * self.flow_scale)
+         verified &= ((centers >= 0) & (centers < gray.shape[::-1])).all(axis=1)
+-        self.previous_patches = after[verified]
+         count = len(self.previous)
+         valid_people = verified[:count]
+         self.previous = moved[:count][valid_people]
+@@ -192,8 +186,7 @@
+             cv2.COLOR_BGR2GRAY,
+         )
+         thumbnail = cv2.resize(gray, (32, 18), interpolation=cv2.INTER_AREA)
+-        if self.gray is not None and (self.flow_scale != flow_scale or self.gray.shape != gray.shape
+-                                      or cv2.absdiff(self.thumbnail, thumbnail).mean() > 35):
++        if self.gray is not None and (self.gray.shape != gray.shape or cv2.absdiff(self.thumbnail, thumbnail).mean() > 35):
+             self.reset()
+         self.flow_scale = flow_scale
+         self.thumbnail = thumbnail

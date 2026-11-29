@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { WatchlistTarget } from '../types';
 import { errorMessage } from '../utils/apiError';
+import { formatIstDateTime, formatUtcIso } from '../utils/timeFormat';
 import {
   UserPlus,
   User,
@@ -29,8 +30,21 @@ export const WatchlistDirectoryView: React.FC<Props> = ({ watchlist, onAddTarget
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  useEffect(() => {
+    if (!showAddModal) return;
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setShowAddModal(false);
+      }
+    };
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, [showAddModal]);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
     setSubmitError(null);
     setIsSubmitting(true);
     const fd = new FormData();
@@ -96,7 +110,24 @@ export const WatchlistDirectoryView: React.FC<Props> = ({ watchlist, onAddTarget
       </div>
 
       {/* Target Cards Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+      {filtered.length === 0 ? (
+        <div className="bg-white p-12 text-center rounded-lg border border-dashed border-slate-300 text-slate-500 flex flex-col items-center gap-2">
+          <div className="p-2.5 rounded-full bg-blue-50 border border-blue-200 text-blue-700">
+            <UserPlus className="w-5 h-5" />
+          </div>
+          <h4 className="font-semibold text-slate-900 text-sm">
+            {watchlist.length === 0
+              ? 'No lookout targets registered in active mission watchlist'
+              : 'No watchlist entries match your search'}
+          </h4>
+          <p className="text-xs text-slate-500">
+            {watchlist.length === 0
+              ? 'Click "Register Lookout Target" to enroll clothing colors or a reference crop for live HSV Re-ID matching.'
+              : 'Clear or adjust the search filter to display registered targets.'}
+          </p>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {filtered.map((tgt) => (
           <div key={tgt.target_id} className="bg-white rounded-lg border border-slate-200 shadow-xs p-4 flex flex-col justify-between">
             <div>
@@ -117,8 +148,11 @@ export const WatchlistDirectoryView: React.FC<Props> = ({ watchlist, onAddTarget
                     </span>
                   </div>
                   <div className="text-xs text-slate-500 mt-0.5 truncate">{tgt.fir_reference}</div>
-                  <div className="text-[10px] text-slate-400 mt-1">
-                    Registered: {new Date(tgt.registered_at).toLocaleDateString()}
+                  <div
+                    title={`UTC: ${formatUtcIso(tgt.registered_at)}`}
+                    className="text-[10px] text-slate-400 mt-1 font-mono tabular-nums"
+                  >
+                    Registered: {formatIstDateTime(tgt.registered_at)}
                   </div>
                 </div>
               </div>
@@ -148,11 +182,17 @@ export const WatchlistDirectoryView: React.FC<Props> = ({ watchlist, onAddTarget
             </div>
           </div>
         ))}
-      </div>
+        </div>
+      )}
 
       {/* Register New Suspect Modal */}
       {showAddModal && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Register New Lookout Target"
+          className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
+        >
           <div className="bg-white rounded-lg border border-slate-200 shadow-xl max-w-md w-full p-6 space-y-4">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div className="flex items-center gap-2">
@@ -160,8 +200,11 @@ export const WatchlistDirectoryView: React.FC<Props> = ({ watchlist, onAddTarget
                 <h3 className="font-bold text-slate-900 text-sm">Register New Lookout Target</h3>
               </div>
               <button
+                type="button"
                 onClick={() => setShowAddModal(false)}
-                className="text-slate-400 hover:text-slate-600 p-1"
+                aria-label="Close lookout registration modal"
+                title="Close"
+                className="text-slate-400 hover:text-slate-600 p-1 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -260,6 +303,7 @@ export const WatchlistDirectoryView: React.FC<Props> = ({ watchlist, onAddTarget
                 <button
                   type="submit"
                   disabled={isSubmitting}
+                  aria-busy={isSubmitting}
                   className="inline-flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-md font-semibold shadow-sm transition-colors disabled:opacity-50"
                 >
                   {isSubmitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}

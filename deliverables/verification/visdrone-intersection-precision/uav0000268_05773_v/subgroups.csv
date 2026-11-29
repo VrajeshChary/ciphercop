@@ -1,0 +1,6 @@
+group,labeled,before_hits,after_hits,before_recall,after_recall
+small,51,0,0,0.0,0.0
+partial,300,0,0,0.0,0.0
+heavy,0,0,0,,
+any_occlusion,300,0,0,0.0,0.0
+small_occluded,51,0,0,0.0,0.0

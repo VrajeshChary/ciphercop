@@ -15,13 +15,19 @@ MAX_EVIDENCE_VERIFY_BYTES = 200 * 1024 * 1024 # 200 MB
 
 
 def validate_safe_id(value: str, field_name: str = "id") -> str:
-    """Validate path/form identifiers against strict alphanumeric/dash/underscore allowlist."""
-    if not isinstance(value, str) or not SAFE_ID_RE.fullmatch(value):
+    """Strip outer whitespace, reject empty strings (422), and enforce strict identifier allowlist (400)."""
+    if not isinstance(value, str) or not value.strip():
+        raise HTTPException(
+            status_code=422,
+            detail=f"{field_name} must be a non-empty string.",
+        )
+    cleaned = value.strip()
+    if not SAFE_ID_RE.fullmatch(cleaned):
         raise HTTPException(
             status_code=400,
             detail=f"Invalid {field_name}: must match ^[A-Za-z0-9_-]{{3,64}}$.",
         )
-    return value
+    return cleaned
 
 
 def validate_image_bytes(data: bytes, max_bytes: int = MAX_WATCHLIST_IMAGE_BYTES) -> bytes:

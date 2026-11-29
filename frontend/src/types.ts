@@ -69,6 +69,8 @@ export interface LiveTelemetryFrame {
   crowd: CrowdMetrics;
   quality_gate: QualityGateState;
   low_bw_mode: boolean;
+  geofence_enabled?: boolean;
+  show_flow_overlay?: boolean;
   telemetry_status?: 'NOMINAL' | 'GPS_ANOMALY_HOLD';
   gps_spoof_warning?: {
     status: string;

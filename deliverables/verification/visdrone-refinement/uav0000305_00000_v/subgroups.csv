@@ -1,0 +1,6 @@
+group,labeled,before_hits,after_hits,before_recall,after_recall
+small,514,288,316,0.5603112840466926,0.6147859922178989
+partial,45,8,9,0.17777777777777778,0.2
+heavy,0,0,0,,
+any_occlusion,45,8,9,0.17777777777777778,0.2
+small_occluded,45,8,9,0.17777777777777778,0.2

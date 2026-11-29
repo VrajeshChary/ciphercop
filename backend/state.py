@@ -99,6 +99,7 @@ if "M-HYD-2026-01" not in missions:
 
 watchlists: Dict[str, Dict[str, Dict[str, Any]]] = {}
 hitl_alerts: Dict[str, List[Dict[str, Any]]] = db.load_hitl_alerts()
+_dedup_monotonic: Dict[tuple, float] = {}
 frame_lock = threading.RLock()
 
 default_video = os.path.join(MEDIA_DIR, "surveillance_sample_1.mp4")
@@ -213,25 +214,32 @@ def record_deduplicated_alert(
     new_alert: Dict[str, Any],
     window_seconds: float = 10.0,
 ) -> Dict[str, Any]:
-    """Deduplicate open alerts with the same (type, key) within a 10-second sliding window."""
+    """Deduplicate open alerts with the same (type, key) within a monotonic 10-second sliding window."""
     alerts_store = get_hitl_alerts()
     mission_alerts = alerts_store.setdefault(mission_id, [])
-    now = datetime.now(timezone.utc)
-    now_iso = now.isoformat()
+    now_mono = time.monotonic()
+    now_iso = datetime.now(timezone.utc).isoformat()
+    dedup_slot = (mission_id, alert_type, dedup_key)
     for existing in mission_alerts:
         if (
             existing.get("status") == "PENDING_CONFIRMATION"
             and existing.get("type") == alert_type
             and existing.get("dedup_key") == dedup_key
         ):
-            last_seen_raw = existing.get("last_seen_utc") or existing.get("timestamp_utc")
-            try:
-                last_seen = datetime.fromisoformat(last_seen_raw)
-            except (TypeError, ValueError):
-                last_seen = None
-            if last_seen is not None and (now - last_seen).total_seconds() <= window_seconds:
+            prev_mono = _dedup_monotonic.get(dedup_slot)
+            within_window = prev_mono is not None and 0.0 <= (now_mono - prev_mono) <= window_seconds
+            if prev_mono is None:
+                # Restart fallback when in-memory monotonic state was cleared
+                last_seen_raw = existing.get("last_seen_utc") or existing.get("timestamp_utc")
+                try:
+                    last_seen = datetime.fromisoformat(last_seen_raw)
+                    within_window = 0.0 <= (datetime.now(timezone.utc) - last_seen).total_seconds() <= window_seconds
+                except (TypeError, ValueError):
+                    within_window = False
+            if within_window:
                 existing["occurrence_count"] = int(existing.get("occurrence_count", 1)) + 1
                 existing["last_seen_utc"] = now_iso
+                _dedup_monotonic[dedup_slot] = now_mono
                 existing["confidence"] = max(
                     float(existing.get("confidence", 0.0)),
                     float(new_alert.get("confidence", 0.0)),
@@ -248,6 +256,7 @@ def record_deduplicated_alert(
     new_alert["occurrence_count"] = int(new_alert.get("occurrence_count", 1))
     new_alert["last_seen_utc"] = now_iso
     new_alert.setdefault("timestamp_utc", now_iso)
+    _dedup_monotonic[dedup_slot] = now_mono
     mission_alerts.insert(0, new_alert)
     db.save_alert(mission_id, new_alert)
     return new_alert
@@ -265,6 +274,8 @@ def purge_unsealed_mission_data(mission_id: str) -> Dict[str, Any]:
         kept = [a for a in mission_alerts if a.get("status") != "PENDING_CONFIRMATION"]
         purged_alerts = len(mission_alerts) - len(kept)
         alerts_store[mission_id] = kept
+        for key in [k for k in _dedup_monotonic if k[0] == mission_id]:
+            _dedup_monotonic.pop(key, None)
         db.sync_mission_alerts(mission_id, kept)
         cv_pipeline._trails.clear()
         cv_pipeline._last_crops.clear()

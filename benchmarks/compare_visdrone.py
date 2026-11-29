@@ -1,4 +1,4 @@
-"""Score two labeled VisDrone clips using the deployed pipeline and a frozen baseline.
+"""Score labeled VisDrone clips using the deployed pipeline and a frozen baseline.
 
 Run from the repo root. Supply the pre-change backend/edge_pipeline.py via
 --baseline-source. The cache contains one directory per sequence with original
@@ -25,15 +25,34 @@ from benchmarks.visdrone import metrics, score
 SCENES = (("uav0000086_00000_v", 65, 464), ("uav0000339_00001_v", 1, 275))
 HELD_OUT_CROSSING = ("uav0000137_00458_v", 1, 233)
 FRESH_CROSSING = ("uav0000305_00000_v", 1, 184)
+NIGHT_CROSSING = ("uav0000117_02622_v", 1, 349)
+UNSEEN_CROSSING = ("uav0000182_00000_v", 1, 300)
+RESERVED_CROSSING = ("uav0000268_05773_v", 1, 300)
+RESERVED_EXTENSION = ("uav0000268_05773_v", 301, 600)
+UHD_CROSSING = ("uav0000268_05773_v", 1, 600)
+TEST_DEV_CROSSING = ("uav0000297_00000_v", 1, 146)
+TEST_DEV_NIGHT = ("uav0000119_02301_v", 1, 179)
 FIELDS = ("frame", "track", "x", "y", "width", "height", "category", "truncation", "occlusion")
 GROUPS = ("small", "partial", "heavy", "any_occlusion", "small_occluded")
 FROZEN_BASELINES = {
+    "uhd-recovery": "963670429575b4807d6ecffe95661fb939375fc1d651b9b1f1e2958a1742fe6d",
+    "intersection-precision": "9c1c9a071f28b0dfed90da4e890e8f52740db52aa66ce0fde80b5a4fcd8d5039",
+    "crossing-precision": "8c2a5c6ec1f21c871b6c7cfd710a1eb83c2cd66f76351273c53b2a0c0efb5efe",
+    "refinement": "8ddf7e2ad8899839a33fe9d69a047d96d0d5e574782e5b8a7503329e2c3d4a29",
+    "throughput": "3a30e2319d31dc1c835eb4c6f3ff11cafec8390a209696936ef9760696be621f",
+    "release": "8e3889a9f0113c06f1d7d6fa893f6c12413d3f8c8c6d45e4e4e2fd882019fd63",
+    "antigravity": "a4861a6d6cbbfc92ed3624d14c417d1dba32316ac4c9fb895af10fe941686ab3",
     "visdrone-partial": "7c50480a0d83433761db10069f374e236f9645b01bf5399001f130ecb59d59f4",
     "visdrone-precision": "d2cad61d733133b6e1dcb9f0783247f129255bf5ed749a8ed65a01dd01af10c2",
     "pytorch960": "f0b47942237e629344952f9d6b19113fa57afb443f245a25f022b33d332b11ed",
     "int8-1536": "351ebe688d5cc46a2575dccbb4c07c1fd50028d2684edc86462382f6cdb71e4c",
 }
 ANNOTATION_SHA256 = {
+    "uav0000119_02301_v": "cb87d0028f5a43322aa7a345e5c9f5a00202f021c2c3ddfc2727fa0442d32945",
+    "uav0000297_00000_v": "df3bdf7a688d183b5ed9117c8aff8e425109ced0d6858fc9a03b078bc977d37a",
+    "uav0000268_05773_v": "0ec45408deafc855d4d1e06cddff24c002e7423f27ca28dedd0becedff978ec7",
+    "uav0000182_00000_v": "d463eda76e1fb9eb5d94a6edc04df34e8723bb80206b28e99cd364e8616a3db4",
+    "uav0000117_02622_v": "31658130cfc9a03b86c6cdb888d6655bff80917a872a72c49d9265a2370815c1",
     "uav0000137_00458_v": "f055c20516df44a7092500e868830ac3a07f24e02f3241992ff211e3438887cc",
     "uav0000305_00000_v": "6414b5f6ab2e35cb20d04a226438b58f69bb89ece8561fb471a8fa1b687a5280",
     "uav0000086_00000_v": "3a6942ae4692f3e129a7b39539c653648d8bf57a77bc37a7a38ce16bb8fb1bcd",
@@ -233,9 +252,20 @@ def nonselection_results(output, selection):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--baseline-source", type=Path, required=True)
-    parser.add_argument("--baseline-detector", type=Path, help="Frozen aerial_detector.py for the partial-occlusion baseline")
+    parser.add_argument("--baseline-detector", type=Path, help="Frozen aerial_detector.py for baselines that use the EdgeFirst detector")
     parser.add_argument("--include-held-out-crossing", action="store_true")
     parser.add_argument("--include-fresh-crossing", action="store_true")
+    parser.add_argument("--include-night-crossing", action="store_true", help="Score the five-scene release set")
+    parser.add_argument("--include-unseen-crossing", action="store_true", help="Score the release set and reserved intersection")
+    parser.add_argument("--include-reserved-crossing", action="store_true",
+                        help="Score the six established scenes and a reserved seventh crossing")
+    parser.add_argument("--include-testdev-crossing", action="store_true",
+                        help="Score the seven established scenes and a reserved MOT test-dev crossing")
+    parser.add_argument("--include-testdev-night", action="store_true",
+                        help="Score the eight established scenes and a reserved MOT test-dev night crossing")
+    parser.add_argument("--only-scene", help="Run a single scene from the selected suite into a separate --output directory")
+    parser.add_argument("--reserved-crossing-extension", action="store_true",
+                        help="Score only frames 301 through 600 of the reserved crossing")
     parser.add_argument("--reverse-order", action="store_true", help="Reverse the before/after execution order for a paired timing repeat")
     parser.add_argument("--baseline-support", type=Path, help="Frozen aerial_support.py for the VisDrone precision baseline")
     parser.add_argument("--baseline-version", choices=FROZEN_BASELINES, default="pytorch960")
@@ -248,15 +278,39 @@ def main():
     parser.add_argument("--cache", type=Path, default=Path(tempfile.gettempdir()) / "GarudaSense-VisDrone-val")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
+    if args.reserved_crossing_extension and args.output is None:
+        parser.error("--reserved-crossing-extension requires a separate --output directory")
     scenes = SCENES
-    if args.include_held_out_crossing:
-        scenes += (HELD_OUT_CROSSING,)
-    if args.include_fresh_crossing:
+    include_testdev = args.include_testdev_crossing or args.include_testdev_night
+    if args.include_night_crossing or args.include_unseen_crossing or args.include_reserved_crossing or include_testdev:
+        scenes += (HELD_OUT_CROSSING, FRESH_CROSSING, NIGHT_CROSSING)
+    elif args.include_fresh_crossing:
         scenes += (HELD_OUT_CROSSING, FRESH_CROSSING)
+    elif args.include_held_out_crossing:
+        scenes += (HELD_OUT_CROSSING,)
+    if args.include_unseen_crossing or args.include_reserved_crossing or include_testdev:
+        scenes += (UNSEEN_CROSSING,)
+    if include_testdev:
+        scenes += (UHD_CROSSING, TEST_DEV_CROSSING)
+    elif args.include_reserved_crossing:
+        scenes += (RESERVED_CROSSING,)
+    if args.include_testdev_night:
+        scenes += (TEST_DEV_NIGHT,)
+    if args.reserved_crossing_extension:
+        scenes = (RESERVED_EXTENSION,)
+    if args.only_scene:
+        scenes = tuple(scene for scene in scenes if scene[0] == args.only_scene)
+        if not scenes or args.output is None:
+            parser.error("--only-scene requires a selected scene ID and a separate --output directory")
     production = args.candidate_source
     if args.output is None:
         folder = {"pytorch960": "visdrone-two-scenes", "int8-1536": "visdrone-precision",
-                  "visdrone-precision": "visdrone-partial", "visdrone-partial": "visdrone-small-crossings"}[args.baseline_version]
+                  "visdrone-precision": "visdrone-partial", "visdrone-partial": "visdrone-small-crossings",
+                  "antigravity": "visdrone-release", "release": "visdrone-throughput",
+                  "throughput": "visdrone-refinement", "refinement": "visdrone-crossing-precision",
+                  "crossing-precision": "visdrone-intersection-precision",
+                  "intersection-precision": "visdrone-uhd-recovery",
+                  "uhd-recovery": "visdrone-uhd-detail"}[args.baseline_version]
         args.output = Path("deliverables/verification") / folder
     args.output.mkdir(parents=True, exist_ok=True)
     baseline = args.baseline_source.read_bytes()
@@ -271,11 +325,22 @@ def main():
                         args.baseline_source.read_text(encoding="utf-8").splitlines(True),
                         fromfile="a/backend/edge_pipeline.py", tofile="b/backend/edge_pipeline.py")
     (args.output / "restore-baseline.patch").write_text("".join(diff), encoding="utf-8")
-    if args.baseline_version == "visdrone-partial":
+    if args.baseline_version in {"visdrone-partial", "antigravity", "release", "throughput", "refinement", "crossing-precision", "intersection-precision", "uhd-recovery"}:
         if args.baseline_detector is None:
-            parser.error("The visdrone-partial baseline requires --baseline-detector")
+            parser.error(f"The {args.baseline_version} baseline requires --baseline-detector")
         frozen = args.baseline_detector.read_text(encoding="utf-8")
-        if hashlib.sha256(frozen.encode()).hexdigest() not in {"bf9eff0ed084a6493db4d38574483b7154cb9b156104865ba5f8b2a23a4e8a3d", "17451cd4a431b3667319d10c89e3426bdb12e111b99bb20979416cf435925b5d"}:
+        accepted = {
+            "uhd-recovery": {"69f0cf1f6ca463191d19374f403c2e90b273b129b886e38f9b22ad7c24e99354"},
+            "intersection-precision": {"f7d290ff3a08f7c5450d4ef21606d45425858ad5b4a4bd839b992eab01482b88"},
+            "crossing-precision": {"5f2a3acfc9408e56f2599374b940f5ea192501586ef957da390fb1abb24422b9"},
+            "refinement": {"5f2a3acfc9408e56f2599374b940f5ea192501586ef957da390fb1abb24422b9"},
+            "release": {"bc8ef1fe0932c7104094787cbccb08902c4b3cf14241430335aa0fef8ad4f9ac"},
+            "throughput": {"bc8ef1fe0932c7104094787cbccb08902c4b3cf14241430335aa0fef8ad4f9ac"},
+            "antigravity": {"2fac95bdcf153b1b05ba612e938172e074c7087e2987bfe54e04589ed8e5ef13"},
+            "visdrone-partial": {"bf9eff0ed084a6493db4d38574483b7154cb9b156104865ba5f8b2a23a4e8a3d",
+                                 "17451cd4a431b3667319d10c89e3426bdb12e111b99bb20979416cf435925b5d"},
+        }[args.baseline_version]
+        if hashlib.sha256(frozen.encode()).hexdigest() not in accepted:
             raise ValueError("Incorrect frozen aerial detector")
         diff = unified_diff(Path("backend/aerial_detector.py").read_text(encoding="utf-8").splitlines(True),
                             frozen.splitlines(True), fromfile="a/backend/aerial_detector.py", tofile="b/backend/aerial_detector.py")
@@ -310,7 +375,7 @@ def main():
                     expected = "yolov8" if args.baseline_version == "pytorch960" else "yolov8-openvino-int8-cpu"
                     if args.baseline_version == "visdrone-precision":
                         expected = "visdrone-yolo11n-openvino-int8-cpu"
-                    elif args.baseline_version == "visdrone-partial":
+                    elif args.baseline_version in {"visdrone-partial", "antigravity", "release", "throughput", "refinement", "crossing-precision", "intersection-precision", "uhd-recovery"}:
                         expected = "edgefirst-yolov8s-openvino-int8-cpu"
                 else:
                     src, weights, expected = production, args.candidate_weights, args.candidate_backend

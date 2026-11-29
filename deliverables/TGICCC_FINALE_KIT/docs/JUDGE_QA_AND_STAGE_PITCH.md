@@ -28,15 +28,15 @@
    **A:** When aerial targets shrink below ~12 source pixels, single-frame texture disappears and two-wheeler riders overlap with pedestrian classes, which we document openly in `MODEL_CARD_AND_ABLATION.md`. That is exactly why the Quality Gate suppresses `90.99%` of sub-40px crops on `uav0000339_00001_v` from biometric matching rather than emitting false-positive IDs.
 
 3. **Q: How do you maintain real-time FPS on a CPU without a discrete GPU?**  
-   **A:** We run `edgefirst-yolov8s-openvino-int8-cpu` at least every third frame and bridge intervening frames with Farneback optical-flow alignment plus normalized patch verification (`backend/aerial_support.py`), caching the 8×6 flow grid every 3rd frame. On Intel Core i5-13450HX CPU, this delivers `17.57–23.35 FPS` on `uav0000086_00000_v` and `13.44–14.74 FPS` on `uav0000339_00001_v`.
+   **A:** The EdgeFirst YOLOv8s model runs on CPU. Sparse optical flow and patch checks verify detections between full passes. The dense crowd-flow overlay refreshes every third frame. Report scene-specific FPS from the release benchmark.
 
 ### ISB Scalability & Unit Economics Questions
 
 4. **Q: What is the cloud GPU inference cost per drone flight hour?**  
-   **A:** Zero—the entire pipeline (INT8 OpenVINO detection, Farneback crowd physics, HSV torso Re-ID, SQLite vault, and FastAPI gateway) runs 100% offline on standard CPU hardware. That eliminates cloud GPU egress and inference fees across 10, 50, or 100 concurrent drone streams.
+   **A:** The single-feed reference pipeline runs on the gateway CPU. Capacity and cost for a fleet depend on the host, feed resolution and workload.
 
 5. **Q: How does GarudaSense survive 4G cellular congestion during mega-events like Ganesh Nimajjanam or Bonalu?**  
-   **A:** Toggling 4G Low-Bandwidth Mode (`L`) drops stream payloads by `>99%` (e.g., from `1,036 kB/s` down to `10.55 kB/s` on `uav0000086_00000_v`, and `4–7 kB/s` in telemetry-only benchmarks). Even at 100 drones, aggregate telemetry stays under `5 Mbps` while full-resolution video remains buffered locally in the 30-second RAM ring buffer for on-demand BSA-2023 sealing.
+   **A:** Recorded telemetry-only payloads were 11.29–12.85 kB/s across four bundled clips. Capacity across many feeds remains unmeasured.
 
 6. **Q: What happens if a drone swaps batteries every 25 minutes or a live RTSP stream drops?**  
    **A:** Cross-Drone Re-ID Handover (`POST /api/v1/missions/{id}/handover`) transfers the target's HSV appearance profile from `UAV-01` to `UAV-02` in one click without losing track continuity. If an RTSP feed is unreachable, the gateway enforces a 3-second timeout, returns `HTTP 503`, and reverts cleanly to the last working source without crashing the console.
@@ -47,7 +47,7 @@
    **A:** Autonomous dispatch is impossible at the API level: unconfirmed alerts (`PENDING_CONFIRMATION`) are strictly blocked with `HTTP 409` on `POST /api/v1/alerts/{id}/dispatch_cap`. An authenticated officer must explicitly confirm the alert (`OFFICER_CONFIRMED`) before OASIS CAP v1.2 XML and Haversine FRV/BlueColt routing are emitted.
 
 8. **Q: Will evidence sealed by GarudaSense hold up under Bharatiya Sakshya Adhiniyam (BSA), 2023 Section 63(4)?**  
-   **A:** Yes—sealing freezes the raw byte stream in `backend/forensic_vault.py`, computes a SHA-256 Merkle root and chained ledger hash persisted in SQLite, and generates a court-ready Section 63(4) PDF certificate. Any 1-byte modification to the sealed file is immediately flagged as `TAMPERING_DETECTED` with the exact altered byte offset via `POST /api/v1/evidence/verify`.
+   **A:** Sealing stores a SHA-256 digest, a Merkle root and a chained ledger hash. Verification compares the exact uploaded bytes to the sealed digest. The PDF is an unsigned integrity report.
 
 9. **Q: How do you comply with DPDP privacy rules for innocent citizens in public crowds?**  
    **A:** Non-watchlist bystanders receive head/upper-body Gaussian blurring in RAM (`blur_non_target_bystanders`) before frames are ever transmitted or displayed. Additionally, `POST /api/v1/missions/{id}/purge_unsealed` wipes all unsealed volatile ring-buffer frames and unconfirmed alerts in one click while preserving court-sealed BSA-2023 bundles.
@@ -63,7 +63,7 @@
 *"Honourable jury, TGICCC officers, and fellow builders—when a crowd surges at Tank Bund or a suspect vanishes during a 25-minute drone battery swap, police command centers face three broken realities: cloud AI stalls when 4G networks congest, steep-angle aerial cameras hallucinate faces on tiny 20-pixel crops, and unsealed video clips get challenged in court. We didn't build another dashboard wrapper. We built **GarudaSense**—an edge-native, offline-first aerial intelligence and BSA-2023 forensic gateway."*
 
 ### Live Proof (0:35 – 1:25)
-*"Everything we showed at the table runs 100% offline on a standard CPU—zero cloud GPUs, zero external map tiles, and zero failed network requests. Our INT8 OpenVINO YOLOv8s pipeline and Farneback optical-flow engine compute real crowd density and predictive crush countdowns, cutting 4G backhaul by over 99% when bandwidth drops. When a target crop is smaller than 40 pixels, blurred, or shot above 45 degrees, our Quality Gate honestly suppresses facial recognition and switches to deterministic 16×8 HSV torso Re-ID—while blurring innocent bystanders in RAM. And no alert ever reaches Dial-112 autonomously: an officer must confirm it first, triggering coordinated TGiCCC MAOC dispatch across Police, Traffic, Medical, Fire, and HYDRAA via OASIS CAP v1.2 XML, backed by a SHA-256 Merkle-sealed BSA-2023 Section 63(4) PDF certificate verified across 52 automated pytest tests and 10 full-stack audit checks."*
+*"GarudaSense processes the demo footage on a local CPU and serves its Hyderabad basemap locally. Watch how the console follows a clip, measures motion and seals the processed video. I can upload the intact bundle, then change one byte and show that verification rejects it. The dispatch demo exports CAP after officer confirmation. Live agency routing and drone calibration belong in the field pilot."*
 
 ### National Police Technology Mission Adoption (1:25 – 2:00)
 *"GarudaSense is built for immediate adoption—not just a hackathon demo. Stage 1 starts at zero cloud inference cost per drone; Stage 2 plugs directly into TGICCC's existing RTSP/ONVIF drones for a 30-day field sandbox; Stage 3 pairs with IIIT-H and ISB mentoring to quantize neural OSNet onto Jetson Orin Nano kits; and Stage 4 scales across State Police forces under BPR&D and the National Police Technology Mission with zero vendor lock-in. Thank you—Jai Hind."*

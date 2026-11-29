@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { extractApiError, errorMessage } from '../utils/apiError';
 import {
   Shield,
@@ -31,7 +31,7 @@ interface Props {
   isOpen: boolean;
   onClose: () => void;
   sealedEvidence: SealedCertificate | null;
-  onNotify?: (type: 'success' | 'error', message: string) => void;
+  onNotify?: (type: 'success' | 'warning' | 'error', message: string) => void;
 }
 
 export const TamperVerificationModal: React.FC<Props> = ({
@@ -45,12 +45,25 @@ export const TamperVerificationModal: React.FC<Props> = ({
   const [verificationResult, setVerificationResult] = useState<VerificationResult | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, [isOpen, onClose]);
+
   if (!isOpen || !sealedEvidence) return null;
 
   const evId = sealedEvidence?.evidence_id ?? '';
 
   // 1. Verify original file stored on server disk
   const handleVerifyOriginalDisk = async () => {
+    if (isVerifying) return;
     setIsVerifying(true);
     setVerificationResult(null);
     setErrorMsg(null);
@@ -77,7 +90,7 @@ export const TamperVerificationModal: React.FC<Props> = ({
   // 2. Upload any candidate file from user's machine to compute real SHA-256 and test match
   const handleUploadAndVerify = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!candidateFile) return;
+    if (!candidateFile || isVerifying) return;
 
     setIsVerifying(true);
     setVerificationResult(null);
@@ -110,7 +123,12 @@ export const TamperVerificationModal: React.FC<Props> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 select-none">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Evidence file verification"
+      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 select-none"
+    >
       <div className="bg-white border border-slate-200 rounded-lg max-w-2xl w-full p-5 space-y-4 shadow-xl">
         {/* Modal Header */}
         <div className="flex items-center justify-between border-b border-slate-100 pb-3">
@@ -162,9 +180,10 @@ export const TamperVerificationModal: React.FC<Props> = ({
             <button
               onClick={handleVerifyOriginalDisk}
               disabled={isVerifying}
+              aria-busy={isVerifying}
               className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-md bg-blue-600 hover:bg-blue-700 text-white font-medium text-xs transition-colors shadow-xs disabled:opacity-50"
             >
-              <ShieldCheck className="w-4 h-4" />
+              {isVerifying ? <Loader2 className="w-4 h-4 animate-spin" /> : <ShieldCheck className="w-4 h-4" />}
               <span>{isVerifying ? 'Computing SHA-256...' : 'Verify Original Stored Record on Server Disk'}</span>
             </button>
           </div>
@@ -186,6 +205,7 @@ export const TamperVerificationModal: React.FC<Props> = ({
             <button
               type="submit"
               disabled={!candidateFile || isVerifying}
+              aria-busy={isVerifying}
               className="flex items-center gap-1.5 px-4 py-1.5 rounded-md bg-slate-900 hover:bg-slate-800 text-white font-medium text-xs transition-colors disabled:opacity-40"
             >
               {isVerifying && <Loader2 className="w-3.5 h-3.5 animate-spin" />}

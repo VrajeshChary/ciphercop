@@ -1,5 +1,6 @@
 import React from 'react';
 import { AlertTriangle, RefreshCw } from 'lucide-react';
+import { errorMessage } from '../utils/apiError';
 
 interface Props {
   panelName?: string;
@@ -17,10 +18,10 @@ export class ErrorBoundary extends React.Component<Props, State> {
     this.state = { hasError: false, errorMessage: '' };
   }
 
-  static getDerivedStateFromError(error: Error): State {
+  static getDerivedStateFromError(error: unknown): State {
     return {
       hasError: true,
-      errorMessage: error?.message || 'Unexpected rendering error',
+      errorMessage: errorMessage(error, 'Unexpected rendering error'),
     };
   }
 
@@ -35,17 +36,20 @@ export class ErrorBoundary extends React.Component<Props, State> {
   render() {
     if (this.state.hasError) {
       return (
-        <div className="card-panel p-5 flex flex-col items-center justify-center text-center gap-2.5 bg-red-50/40 border-red-200 min-h-[160px]">
-          <AlertTriangle className="w-6 h-6 text-red-600" />
-          <div className="text-xs font-semibold text-slate-900">
-            {this.props.panelName || 'Panel'} encountered a rendering error
+        <div className="rounded-lg border border-slate-700/60 bg-red-50/40 p-5 h-full flex flex-col items-center justify-center text-center gap-2.5 min-h-[180px]">
+          <div className="p-2 rounded-full bg-red-100 border border-red-200 text-red-700">
+            <AlertTriangle className="w-5 h-5" />
           </div>
-          <div className="text-[11px] text-slate-600 max-w-md truncate">
+          <div className="text-xs font-semibold text-slate-900">
+            {this.props.panelName || 'Panel'} encountered a rendering fault
+          </div>
+          <div className="text-[11px] text-slate-600 max-w-md truncate" title={this.state.errorMessage}>
             {this.state.errorMessage}
           </div>
           <button
+            type="button"
             onClick={this.handleRecover}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium transition-colors"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium transition-colors shadow-xs"
           >
             <RefreshCw className="w-3.5 h-3.5" />
             <span>Recover Panel</span>

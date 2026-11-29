@@ -10,6 +10,7 @@ from backend.security import save_validated_video_upload
 from backend.state import (
     MEDIA_DIR,
     UPLOADS_DIR,
+    _dedup_monotonic,
     activate_source,
     audit_logger,
     cv_pipeline,
@@ -22,6 +23,62 @@ from backend.state import (
 )
 
 router = APIRouter(tags=["media"])
+
+MAX_UPLOADED_VIDEOS = 10
+MAX_UPLOADS_DIR_BYTES = 500 * 1024 * 1024
+
+
+def cleanup_uploads_dir(
+    clear_all: bool = False,
+    keep_filenames: Optional[set[str]] = None,
+) -> int:
+    """Purge uploaded temp videos on reset or enforce rolling disk/count caps."""
+    if not os.path.isdir(UPLOADS_DIR):
+        return 0
+    keep = keep_filenames or set()
+    root_real = os.path.realpath(UPLOADS_DIR)
+    entries: list[tuple[float, int, str, str]] = []
+    for name in os.listdir(UPLOADS_DIR):
+        if name.startswith("."):
+            continue
+        full_path = os.path.realpath(os.path.join(UPLOADS_DIR, name))
+        if not full_path.startswith(root_real + os.sep) or not os.path.isfile(full_path):
+            continue
+        try:
+            st = os.stat(full_path)
+            entries.append((st.st_mtime, st.st_size, name, full_path))
+        except OSError:
+            continue
+
+    removed = 0
+    if clear_all:
+        for _, _, name, full_path in entries:
+            if name in keep:
+                continue
+            try:
+                os.remove(full_path)
+                removed += 1
+            except OSError:
+                pass
+        return removed
+
+    # Rolling cap: remove oldest non-protected files while over count or byte ceiling
+    entries.sort(key=lambda item: item[0])
+    total_count = len(entries)
+    total_bytes = sum(item[1] for item in entries)
+    for _, size_b, name, full_path in entries:
+        if total_count <= MAX_UPLOADED_VIDEOS and total_bytes <= MAX_UPLOADS_DIR_BYTES:
+            break
+        if name in keep:
+            continue
+        try:
+            os.remove(full_path)
+            total_count -= 1
+            total_bytes -= size_b
+            removed += 1
+        except OSError:
+            pass
+    return removed
 
 
 @router.get("/api/v1/media/sources")
@@ -124,6 +181,7 @@ async def upload_media_file(file: UploadFile = File(...)):
         if os.path.exists(dest_path):
             os.remove(dest_path)
         raise
+    cleanup_uploads_dir(clear_all=False, keep_filenames={clean_filename})
     return {
         "status": "uploaded_and_active",
         "filename": clean_filename,
@@ -148,6 +206,7 @@ def toggle_low_bw():
 def reset_demo_state():
     with frame_lock:
         get_hitl_alerts().clear()
+        _dedup_monotonic.clear()
         db.clear_alerts()
         watchlists.clear()
         vault = get_vault()
@@ -163,18 +222,30 @@ def reset_demo_state():
         stream_state["gps_spoof_warning"] = None
         stream_state["total_frames"] = 0
         stream_state.pop("last_payload", None)
-        active_name = os.path.basename(str(stream_state.get("active_video", "")))
-        active_path = next(
-            (os.path.join(folder, active_name) for folder in (MEDIA_DIR, UPLOADS_DIR) if os.path.isfile(os.path.join(folder, active_name))),
-            os.path.join(MEDIA_DIR, "surveillance_sample_1.mp4"),
-        )
-        if os.path.isfile(active_path):
-            stream_state["active_video"] = os.path.basename(active_path)
+        default_clip = os.path.join(MEDIA_DIR, "surveillance_sample_1.mp4")
+        if not os.path.isfile(default_clip) and os.path.isdir(MEDIA_DIR):
+            candidates = sorted(
+                os.path.join(MEDIA_DIR, f)
+                for f in os.listdir(MEDIA_DIR)
+                if f.lower().endswith((".mp4", ".avi", ".mov", ".mkv"))
+            )
+            if candidates:
+                default_clip = candidates[0]
+        if os.path.isfile(default_clip):
+            stream_state["active_video"] = os.path.basename(default_clip)
             try:
-                cv_pipeline.open_video(active_path)
+                cv_pipeline.open_video(default_clip)
             except ValueError:
                 pass
-    return {"status": "reset", "active_video": stream_state["active_video"], "total_frames": 0}
+        else:
+            cv_pipeline.stop()
+        removed_uploads = cleanup_uploads_dir(clear_all=True)
+    return {
+        "status": "reset",
+        "active_video": stream_state["active_video"],
+        "total_frames": 0,
+        "purged_uploads": removed_uploads,
+    }
 
 
 @router.post("/api/v1/media/geofence")

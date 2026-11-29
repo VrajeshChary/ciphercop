@@ -64,4 +64,7 @@ jobs:
         with:
           context: .
           push: false
-          load: false
+          load: true
+          tags: garudasense:ci
+      - name: Exercise non-root startup, uploads and restart persistence
+        run: bash scripts/smoke_container.sh garudasense:ci

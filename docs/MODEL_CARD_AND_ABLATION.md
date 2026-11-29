@@ -30,25 +30,29 @@ Executed directly against `RealVideoCVPipeline` and `evaluate_face_quality_gate`
 
 ---
 
-## 2. Four-Scene VisDrone2019-MOT-val Detection Benchmark
+## 2. VisDrone release comparison
 
-Evaluated at `IoU >= 0.50` against ground-truth human classes with VisDrone ignore-region exclusion (`deliverables/verification/visdrone-small-crossings/final-metrics.json`):
+| Scene | Profile | Frames | False positives | Precision | Recall | Partial occlusion | Small and occluded | CPU FPS |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| Basketball court (uav0000086_00000_v) | Before | 400 | 3,075 | 83.73% | 79.53% | 4,714/6,700 (70.36%) | 632/1,156 (54.67%) | 12.79 |
+| Basketball court (uav0000086_00000_v) | After | 400 | 3,058 | 83.80% | 79.50% | 4,714/6,700 (70.36%) | 632/1,156 (54.67%) | 12.30 |
+| Original crossing (uav0000339_00001_v) | Before | 275 | 1,558 | 67.43% | 58.84% | 1,676/3,397 (49.34%) | 98/396 (24.75%) | 14.81 |
+| Original crossing (uav0000339_00001_v) | After | 275 | 1,549 | 67.56% | 58.84% | 1,676/3,397 (49.34%) | 98/396 (24.75%) | 11.56 |
+| Third crossing (uav0000137_00458_v) | Before | 233 | 3,824 | 65.80% | 79.13% | 5,787/7,416 (78.03%) | 7/24 (29.17%) | 17.84 |
+| Third crossing (uav0000137_00458_v) | After | 233 | 3,793 | 65.96% | 79.05% | 5,780/7,416 (77.94%) | 7/24 (29.17%) | 19.46 |
+| Fourth crossing (uav0000305_00000_v) | Before | 184 | 1,615 | 16.32% | 52.24% | 5/45 (11.11%) | 5/45 (11.11%) | 28.06 |
+| Fourth crossing (uav0000305_00000_v) | After | 184 | 1,615 | 16.32% | 52.24% | 5/45 (11.11%) | 5/45 (11.11%) | 29.70 |
+| Reserved night crossing (uav0000117_02622_v) | Before | 349 | 4,412 | 58.63% | 64.65% | 2,798/4,939 (56.65%) | 41/217 (18.89%) | 16.67 |
+| Reserved night crossing (uav0000117_02622_v) | After | 349 | 4,369 | 58.83% | 64.56% | 2,794/4,939 (56.57%) | 41/217 (18.89%) | 18.02 |
 
-| Scene ID | Scenario Description | Precision | Overall Recall | Small & Occluded Recall |
-|---|---|---:|---:|---:|
-| `uav0000086_00000_v` | Basketball court (medium-altitude dense activity) | **83.73%** | **79.53%** | 54.67% |
-| `uav0000339_00001_v` | Urban road crossing (calibration sequence) | **67.43%** | **58.84%** | 24.75% |
-| `uav0000137_00458_v` | Held-out urban crossing (reserved test sequence) | **65.81%** | **79.11%** | 29.17% |
-| `uav0000305_00000_v` | High-altitude tiny crowd (`<12 px` targets) | **15.75%** | **52.90%** | 11.11% |
-
----
+[Release methodology and raw results](../deliverables/verification/visdrone-release/README.md)
 
 ## 3. Honest Failure-Mode & Error Analysis
 
 1. **Cyclists & Motorcyclists Confusion (`uav0000137_00458_v`, `uav0000339_00001_v`)**:
    - Top-down/oblique riders on two-wheelers share overlapping COCO/VisDrone person-vs.-bicycle/motorcycle bounding boxes, accounting for false positives at busy intersections.
 2. **Sub-12px Extreme-Altitude Targets (`uav0000305_00000_v`)**:
-   - When targets shrink below ~12 source pixels, signal-to-noise drops sharply (Precision `15.75%`), and 2-frame motion confirmation cannot recover targets lacking persistent pixel texture. In deployment, minimum operational altitude/GSD envelopes and Quality-Gate suppression prevent downstream false alerts.
+   - When targets shrink below ~12 source pixels, signal-to-noise drops sharply (see the release comparison), and 2-frame motion confirmation cannot recover targets lacking persistent pixel texture. In deployment, minimum operational altitude/GSD envelopes and Quality-Gate suppression prevent downstream false alerts.
 3. **Steep Gimbal Pitch (`> 45°` nadir) & Motion Blur (`Laplacian var < 65.0`)**:
    - Deliberately gated out of FRT (`frt_allowed=False`) to eliminate high-false-match biometric risk.
 

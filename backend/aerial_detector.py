@@ -26,16 +26,20 @@ def backward_motion(gray, previous, people, measure_camera=True, scale=0.5):
     split = len(people) * len(offsets)
     local = displacement[:split].reshape(-1, len(offsets), 2)
     mask = valid[:split].reshape(-1, len(offsets))
-    local[~mask] = np.nan
+    local[~mask] = np.inf
     motion = np.zeros((len(people), 2), np.float32)
-    usable = mask.any(axis=1)
-    motion[usable] = np.nanmedian(local[usable], axis=1)
+    samples = mask.sum(axis=1)
+    usable = samples > 0
+    ordered = np.sort(local[usable], axis=1)
+    count = samples[usable]
+    indices = np.arange(len(count))
+    motion[usable] = (ordered[indices, (count - 1) // 2] + ordered[indices, count // 2]) * .5
     if not measure_camera:
         return motion, None
     background = displacement[split:][valid[split:]]
     camera = np.median(background, axis=0) if len(background) else np.zeros(2)
     errors = np.where(mask, error[:split].reshape(mask.shape), 0)
-    reliable = usable & (errors.sum(axis=1) < 45 * mask.sum(axis=1))
+    reliable = usable & (errors.sum(axis=1) < 45 * samples)
     relative = np.linalg.norm(motion - camera, axis=1)
     return motion, np.clip((relative - 2) / 5, 0, 1) * reliable
 
@@ -74,8 +78,21 @@ class AerialPersonDetector:
         self.accepted = np.empty(0, bool)
         self.adjustment = np.empty((0, 4), np.float32)
         self.cars = np.empty((0, 6), np.float32)
+        self.previous_patches = None
+        self.rider_boxes = None
+        self.rider_matches = np.empty(0, bool)
+        self.tiled = False
+        self.tile_pass = 0
 
-    def proposals(self, frame):
+    def _source_xywh(self, positions, left, top, scale):
+        boxes = positions.T * [self.width, self.height, self.width, self.height]
+        boxes[:, :2] -= boxes[:, 2:] / 2
+        if self.mirror:
+            boxes[:, 0] = self.width - boxes[:, 0] - boxes[:, 2]
+        boxes[:, :2] -= [left, top]
+        return boxes / scale
+
+    def proposals(self, frame, collect_riders=True):
         h, w = frame.shape[:2]
         scale = min(self.width / w, self.height / h)
         nw, nh = max(1, round(w * scale)), max(1, round(h * scale))
@@ -90,21 +107,91 @@ class AerialPersonDetector:
         classes = scores.argmax(axis=0)
         keep = (classes < 2) | (classes == 3)
         confidence = scores.max(axis=0)[keep]
-        boxes = output[:4, candidates][:, keep].T * [self.width, self.height, self.width, self.height]
-        boxes[:, :2] -= boxes[:, 2:] / 2
-        if self.mirror:
-            boxes[:, 0] = self.width - boxes[:, 0] - boxes[:, 2]
-        boxes[:, :2] -= [left, top]
-        boxes /= scale
+        boxes = self._source_xywh(output[:4, candidates][:, keep], left, top, scale)
         indices = np.asarray(cv2.dnn.NMSBoxes(boxes.tolist(), confidence.tolist(), .055, .6), dtype=int)
         boxes[:, 2:] += boxes[:, :2]
         boxes[:, ::2] = boxes[:, ::2].clip(0, w)
         boxes[:, 1::2] = boxes[:, 1::2].clip(0, h)
-        return np.column_stack((boxes, confidence, classes[keep]))[indices].astype(np.float32)
+        rows = np.column_stack((boxes, confidence, classes[keep]))[indices].astype(np.float32)
+        people = rows[rows[:, 5] < 2, :4]
+        height = people[:, 3] - people[:, 1]
+        if (collect_riders and len(people) >= 5 and np.count_nonzero((rows[:, 5] == 3) & (rows[:, 4] >= .25)) >= 12
+                and 2 * np.count_nonzero(height <= 36) >= len(people)):
+            # EdgeFirst VisDrone classes bicycle, tricycle, awning-tricycle and motor.
+            rider_score = np.maximum.reduce((output[6], output[10], output[11], output[13]))
+            riders = (rider_score >= .25) & (rider_score >= np.maximum(output[4], output[5]))
+            self.rider_boxes = self._source_xywh(output[:4, riders], left, top, scale)
+            self.rider_boxes[:, 2:] += self.rider_boxes[:, :2]
+        return rows
+
+    def _tiled_proposals(self, frame):
+        """Run overlapping views with less downsampling than the full frame."""
+        h, w = frame.shape[:2]
+        tile_w, tile_h = round(w * .59), round(h * .59)
+        bands = (0, h - tile_h) if self.tile_pass == 0 else ((h - tile_h) * (self.tile_pass % 2),)
+        crops = [(x, y, x + tile_w, y + tile_h) for y in bands for x in (0, w - tile_w)]
+        dw, dh = round(w * .45), round(h * .45)
+        dx, dy = (w - dw) // 2, (h - dh) // 2
+        crops.append((dx, dy, dx + dw, dy + dh))
+        views = []
+        for x, y, x2, y2 in crops:
+            rows = self.proposals(frame[y:y2, x:x2], collect_riders=False)
+            rows[:, :4] += (x, y, x, y)
+            views.append(rows)
+        proposals = np.concatenate(views)
+        groups = []
+        for is_person in (True, False):
+            rows = proposals[(proposals[:, 5] < 2) == is_person]
+            xywh = rows[:, :4].copy()
+            xywh[:, 2:4] -= xywh[:, :2]
+            keep = np.asarray(cv2.dnn.NMSBoxes(xywh.tolist(), rows[:, 4].tolist(), .055, .45), dtype=int)
+            groups.append(rows[keep])
+        self.tile_pass += 1
+        return np.concatenate(groups), np.asarray(crops)
+
+    @staticmethod
+    def _uncovered(boxes, crops, fresh):
+        centers = (boxes[:, :2] + boxes[:, 2:4]) * .5
+        inside = ((centers[:, None] >= crops[None, :, :2])
+                  & (centers[:, None] < crops[None, :, 2:])).all(axis=2)
+        duplicates = (box_iou(boxes, fresh) >= .45).any(axis=1)
+        return ~(inside.any(axis=1) | duplicates)
+
+    def _select_tiled(self, rows, crops, gray):
+        if self.gray is None or not (len(self.previous) + len(self.cars)):
+            return self.select(rows, gray)
+        # These are current-frame, patch-checked boxes from the band that
+        # will receive fresh inference on the next detector pass.
+        self.verify_motion(gray)
+        hold = self._uncovered(self.previous, crops, rows[rows[:, 5] < 2])
+        hold_cars = self._uncovered(self.cars, crops, rows[rows[:, 5] == 3])
+        people, accepted, adjustment = self.previous[hold], self.accepted[hold], self.adjustment[hold]
+        cars = self.cars[hold_cars]
+        self.select(rows, gray)
+        self.previous = np.concatenate((self.previous, people))
+        self.accepted = np.concatenate((self.accepted, accepted))
+        self.adjustment = np.concatenate((self.adjustment, adjustment))
+        self.rider_matches = np.zeros(len(self.previous), bool)
+        self.cars = np.concatenate((self.cars, cars))
+        return self._tracked_rows()
+
+    def _tracked_rows(self):
+        people = self.previous[self.accepted].copy()
+        people[:, :4] += self.adjustment[self.accepted]
+        people[:, 5] = 0
+        return np.concatenate((people, self.cars))
 
     def select(self, rows, gray):
+        self.previous_patches = None
         people = rows[(rows[:, 5] < 2) & ((rows[:, 3] - rows[:, 1]) >= 12)].copy()
         old, self.previous = self.previous, people.copy()
+        self.rider_matches = np.zeros(len(people), bool)
+        if self.rider_boxes is not None and len(self.rider_boxes) and len(people):
+            lo = np.maximum(people[:, None, :2], self.rider_boxes[None, :, :2])
+            hi = np.minimum(people[:, None, 2:4], self.rider_boxes[None, :, 2:4])
+            overlap = np.maximum(0, hi - lo).prod(axis=2)
+            person_area = (people[:, 2:4] - people[:, :2]).prod(axis=1)
+            self.rider_matches = (overlap >= .70 * person_area[:, None]).any(axis=1) & (person_area > 0)
         previous_gray, self.gray = self.gray, gray
         cars = rows[(rows[:, 5] == 3) & (rows[:, 4] >= .25)].copy()
         cars[:, 5] = 2
@@ -117,8 +204,11 @@ class AerialPersonDetector:
         pair_score = np.zeros(len(people))
         relative_motion = np.zeros(len(people))
         if len(old) and previous_gray is not None:
-            flow, relative_motion = backward_motion(gray, previous_gray, people, scale=self.flow_scale)
-            shift = np.tile(flow, (1, 2))
+            if previous_gray is gray:
+                shift = np.zeros_like(people[:, :4])
+            else:
+                flow, relative_motion = backward_motion(gray, previous_gray, people, scale=self.flow_scale)
+                shift = np.tile(flow, (1, 2))
             overlap = box_iou(people[:, :4] + shift, old)
             current, past = np.nonzero(overlap >= .4)
             used, seen = set(), set()
@@ -140,12 +230,16 @@ class AerialPersonDetector:
         people_class = people[:, 5]
         cutoff = .46 + .04 * people_class - .08 * relative_motion - .19 * crowding
         cutoff -= small * (.15 - .09 * crowding - .08 * people_class)
+        if self.tiled:
+            # The closer views already localize small boxes. Retain weaker
+            # proposals when another detector pass independently supports them.
+            cutoff[small] = .18
         self.accepted = (confidence >= .09) & ((pair_score >= cutoff) | (confidence >= cutoff + .20))
         size = people[:, 2:4] - people[:, :2]
         margin = .015 * size
         # Calibrate the reported extent only. Flow and patch verification
         # continue to sample the original detector box.
-        margin[small] = size[small] * np.array([.221, -.01075], dtype=np.float32)
+        margin[small] = 0 if self.tiled else size[small] * np.array([.221, -.01075], dtype=np.float32)
         people[:, :2] -= margin
         people[:, 2:4] += margin
         self.adjustment = people[:, :4] - self.previous[:, :4]
@@ -157,40 +251,50 @@ class AerialPersonDetector:
         motion, _ = backward_motion(self.gray, gray, rows, measure_camera=False, scale=self.flow_scale)
         moved = rows.copy()
         moved[:, :4] += np.tile(motion, (1, 2))
-        before, after = patch_samples(self.gray, rows, scale=self.flow_scale), patch_samples(gray, moved, scale=self.flow_scale)
+        before = self.previous_patches
+        if before is None:
+            before = patch_samples(self.gray, rows, scale=self.flow_scale)
+        after = patch_samples(gray, moved, scale=self.flow_scale)
         norm = np.sqrt((before * before).sum(axis=1) * (after * after).sum(axis=1))
         verified = (before * after).sum(axis=1) >= .55 * np.maximum(1, norm)
         # A box that leaves the image cannot use replicated border pixels as evidence.
         centers = (moved[:, :2] + moved[:, 2:4]) * (0.5 * self.flow_scale)
         verified &= ((centers >= 0) & (centers < gray.shape[::-1])).all(axis=1)
+        self.previous_patches = after[verified]
         count = len(self.previous)
         valid_people = verified[:count]
         self.previous = moved[:count][valid_people]
         self.accepted = self.accepted[valid_people]
+        self.rider_matches = self.rider_matches[valid_people]
         self.adjustment = self.adjustment[valid_people]
-        people = self.previous[self.accepted].copy()
-        people[:, :4] += self.adjustment[self.accepted]
-        people[:, 5] = 0
         self.cars = moved[count:][verified[count:]]
         self.gray = gray
-        return np.concatenate((people, self.cars))
+        return self._tracked_rows()
 
     def detect(self, frame):
-        self.flow_scale = min(0.5, 960.0 / max(frame.shape[:2]))
+        flow_scale = min(.5, 960.0 / max(frame.shape[:2]))
         gray = cv2.cvtColor(
-            cv2.resize(frame, None, fx=self.flow_scale, fy=self.flow_scale, interpolation=cv2.INTER_AREA),
+            cv2.resize(frame, None, fx=flow_scale, fy=flow_scale, interpolation=cv2.INTER_AREA),
             cv2.COLOR_BGR2GRAY,
         )
         thumbnail = cv2.resize(gray, (32, 18), interpolation=cv2.INTER_AREA)
-        if self.gray is not None and (self.gray.shape != gray.shape or cv2.absdiff(self.thumbnail, thumbnail).mean() > 35):
+        if self.gray is not None and (self.flow_scale != flow_scale or self.gray.shape != gray.shape
+                                      or cv2.absdiff(self.thumbnail, thumbnail).mean() > 35):
             self.reset()
+        self.flow_scale = flow_scale
         self.thumbnail = thumbnail
+        self.tiled = max(frame.shape[:2]) >= 3200 and min(frame.shape[:2]) >= 1600
         if self.frames_since_detection in (1, 2) and len(self.previous) + len(self.cars):
             self.frames_since_detection += 1
             self.method = "optical_flow_and_patch_check"
             return self.verify_motion(gray)
-        rows = self.proposals(frame)
+        self.rider_boxes = None
+        if self.tiled:
+            rows, crops = self._tiled_proposals(frame)
+            selected = self._select_tiled(rows, crops, gray)
+        else:
+            selected = self.select(self.proposals(frame), gray)
         self.mirror = not self.mirror
         self.frames_since_detection = 1
         self.method = "detector"
-        return self.select(rows, gray)
+        return selected

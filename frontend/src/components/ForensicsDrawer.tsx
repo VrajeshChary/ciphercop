@@ -1,10 +1,11 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   HitlAlert,
   SealedCertificate,
   WatchlistTarget
 } from '../types';
 import { extractApiError, errorMessage } from '../utils/apiError';
+import { formatIstDateTime, formatIstTime, formatUtcIso } from '../utils/timeFormat';
 import {
   AlertTriangle,
   CheckCircle,
@@ -15,6 +16,7 @@ import {
   ChevronUp,
   ChevronDown,
   FileCheck,
+  ShieldCheck,
   Loader2
 } from 'lucide-react';
 
@@ -29,7 +31,7 @@ interface Props {
   onAddTarget: (formData: FormData) => Promise<void>;
   onHandoverTarget?: (trackId: string) => Promise<void>;
   onPurgeUnsealed?: () => Promise<void>;
-  onNotify?: (type: 'success' | 'error', message: string) => void;
+  onNotify?: (type: 'success' | 'warning' | 'error', message: string) => void;
   ringBufferCount: number;
 }
 
@@ -90,6 +92,7 @@ export const ForensicsDrawer: React.FC<Props> = ({
   };
 
   const handleAlertActionClick = async (alertId: string, action: 'CONFIRM' | 'DISMISS') => {
+    if (actingAlertId === alertId) return;
     setActingAlertId(alertId);
     try {
       await onTakeAction(alertId, action, actionNotes[alertId] || '');
@@ -100,6 +103,7 @@ export const ForensicsDrawer: React.FC<Props> = ({
 
   const handleDispatchCap = async (alert: HitlAlert) => {
     const alertId = alert.alert_id;
+    if (dispatchingId === alertId) return;
     setDispatchErrors(prev => {
       const next = { ...prev };
       delete next[alertId];
@@ -138,7 +142,7 @@ export const ForensicsDrawer: React.FC<Props> = ({
   };
 
   const handleHandoverClick = async (targetId: string) => {
-    if (!onHandoverTarget) return;
+    if (!onHandoverTarget || handoverId === targetId) return;
     setHandoverId(targetId);
     try {
       await onHandoverTarget(targetId);
@@ -148,7 +152,7 @@ export const ForensicsDrawer: React.FC<Props> = ({
   };
 
   const handlePurgeClick = async () => {
-    if (!onPurgeUnsealed) return;
+    if (!onPurgeUnsealed || isPurging) return;
     setIsPurging(true);
     try {
       await onPurgeUnsealed();
@@ -158,6 +162,7 @@ export const ForensicsDrawer: React.FC<Props> = ({
   };
 
   const handleExportAar = async () => {
+    if (isExportingAar) return;
     setIsExportingAar(true);
     try {
       const res = await fetch('/api/v1/missions/M-HYD-2026-01/aar.pdf');
@@ -166,11 +171,14 @@ export const ForensicsDrawer: React.FC<Props> = ({
       }
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = 'Mission_AAR_M-HYD-2026-01.pdf';
-      a.click();
-      URL.revokeObjectURL(url);
+      try {
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'Mission_AAR_M-HYD-2026-01.pdf';
+        a.click();
+      } finally {
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
       onNotify?.('success', 'Mission AAR (.pdf) exported');
     } catch (e: unknown) {
       onNotify?.('error', errorMessage(e, 'AAR export failed'));
@@ -190,8 +198,21 @@ export const ForensicsDrawer: React.FC<Props> = ({
   const [targetPhoto, setTargetPhoto] = useState<File | null>(null);
   const [targetError, setTargetError] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (!showAddModal) return;
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setShowAddModal(false);
+      }
+    };
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, [showAddModal]);
+
   const handleCreateTarget = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isRegistering) return;
     setTargetError(null);
     setIsRegistering(true);
     const fd = new FormData();
@@ -244,9 +265,15 @@ export const ForensicsDrawer: React.FC<Props> = ({
               }`}
             >
               <AlertTriangle className="w-3.5 h-3.5 text-[var(--color-accent)]" />
-              <span>HITL Alerts ({alerts.length})</span>
+              <span>
+                HITL Alerts (
+                <span className="inline-block min-w-[16px] text-center font-mono tabular-nums">
+                  {alerts.length}
+                </span>
+                )
+              </span>
               {pendingCount > 0 && (
-                <span className="px-1.5 py-0.2 rounded-full bg-[var(--color-bad)] text-[10px] text-white font-medium measured">
+                <span className="px-1.5 py-0.2 rounded-full bg-[var(--color-bad)] text-[10px] text-white font-medium font-mono tabular-nums min-w-[18px] text-center">
                   {pendingCount}
                 </span>
               )}
@@ -261,7 +288,13 @@ export const ForensicsDrawer: React.FC<Props> = ({
               }`}
             >
               <UserPlus className="w-3.5 h-3.5 text-[var(--color-ok)]" />
-              <span>Watchlist &amp; Handover ({watchlist.length})</span>
+              <span>
+                Watchlist &amp; Handover (
+                <span className="inline-block min-w-[16px] text-center font-mono tabular-nums">
+                  {watchlist.length}
+                </span>
+                )
+              </span>
             </button>
 
             <button
@@ -273,24 +306,30 @@ export const ForensicsDrawer: React.FC<Props> = ({
               }`}
             >
               <Lock className="w-3.5 h-3.5 text-[var(--color-cool)]" />
-              <span>BSA-2023 Vault &amp; DPDP ({sealedEvidence ? 1 : 0})</span>
+              <span>
+                BSA-2023 Vault &amp; DPDP (
+                <span className="inline-block min-w-[16px] text-center font-mono tabular-nums">
+                  {sealedEvidence ? 1 : 0}
+                </span>
+                )
+              </span>
             </button>
           </div>
         </div>
 
         {/* Right: RAM Buffer Gauge & Sealing Trigger */}
         <div className="flex items-center gap-3">
-          <div className="text-[11px] measured text-[var(--color-muted)] hidden md:inline">
+          <div className="text-[11px] font-mono tabular-nums text-[var(--color-muted)] hidden md:inline">
             Volatile RAM buffer:{' '}
-            <span className="text-[var(--color-cool)] font-medium">
+            <span className="inline-block min-w-[92px] text-right font-mono tabular-nums text-[var(--color-cool)] font-medium">
               {ringBufferCount} / 450 frames
-            </span>{' '}
-            
+            </span>
           </div>
 
           <button
             onClick={handleExportAar}
             disabled={isExportingAar}
+            aria-busy={isExportingAar}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-pill)] bg-[var(--color-paper-3)] hover:bg-[var(--color-paper)] text-[var(--color-ink)] border border-[var(--color-rule)] font-medium transition-colors duration-150 disabled:opacity-50"
           >
             {isExportingAar ? <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--color-cool)]" /> : <Download className="w-3.5 h-3.5 text-[var(--color-cool)]" />}
@@ -300,6 +339,7 @@ export const ForensicsDrawer: React.FC<Props> = ({
           <button
             onClick={onSealBuffer}
             disabled={isSealing}
+            aria-busy={isSealing}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-pill)] bg-[var(--color-accent)] hover:brightness-105 text-[var(--color-accent-ink)] font-medium transition-colors duration-150 disabled:opacity-50"
           >
             {isSealing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Lock className="w-3.5 h-3.5" />}
@@ -315,10 +355,16 @@ export const ForensicsDrawer: React.FC<Props> = ({
           {activeTab === 'alerts' && (
             <div className="space-y-2">
               {alerts.length === 0 ? (
-                <div className="text-[var(--color-muted)] text-center py-6 flex flex-col items-center gap-1.5">
-                  <CheckCircle className="w-5 h-5 text-[var(--color-ok)]" />
-                  <div className="font-medium text-[var(--color-ink)]">No active tactical alerts in queue</div>
-                  <div className="text-[11px]">Monitoring live detections, geofence perimeters, and crowd turbulence.</div>
+                <div className="text-[var(--color-muted)] text-center py-5 px-4 border border-dashed border-[var(--color-rule)] rounded-[var(--radius-card)] bg-[var(--color-paper-3)] flex flex-col items-center gap-1.5">
+                  <div className="p-2 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700">
+                    <ShieldCheck className="w-4 h-4" />
+                  </div>
+                  <div className="font-medium text-[var(--color-ink)]">
+                    No active HITL alerts — monitoring live stream for crowd/geofence/Re-ID triggers
+                  </div>
+                  <div className="text-[11px] text-[var(--color-muted)]">
+                    Next step: Toggle Geofence (G) or enroll a target in Watchlist &amp; Handover to test officer verification.
+                  </div>
                 </div>
               ) : (
                 alerts.map((alert) => (
@@ -332,13 +378,17 @@ export const ForensicsDrawer: React.FC<Props> = ({
                       </div>
                       <div>
                         <div className="flex items-center gap-2 flex-wrap">
-                          <span className="font-medium text-[var(--color-ink)] text-xs">{alert.title}</span>
-                          <span className="text-[10px] px-1.5 py-0.5 rounded-[4px] bg-[var(--color-paper-2)] text-[var(--color-cool)] border border-[var(--color-rule)] measured">
+                          <span className="font-medium text-[var(--color-ink)] text-xs font-mono tabular-nums">{alert.title}</span>
+                          <span className="text-[10px] px-1.5 py-0.5 rounded-[4px] bg-[var(--color-paper-2)] text-[var(--color-cool)] border border-[var(--color-rule)] font-mono tabular-nums">
                             {alert.alert_id}
                           </span>
                           {(alert.occurrence_count ?? 1) > 1 && (
-                            <span className="text-[10px] px-1.5 py-0.5 rounded-[4px] bg-amber-100 text-amber-800 border border-amber-300 font-semibold measured">
-                              Seen {alert.occurrence_count}x
+                            <span className="text-[10px] px-1.5 py-0.5 rounded-[4px] bg-amber-100 text-amber-800 border border-amber-300 font-semibold font-mono tabular-nums">
+                              Seen{' '}
+                              <span className="inline-block min-w-[16px] text-center font-mono tabular-nums">
+                                {alert.occurrence_count}
+                              </span>
+                              x
                             </span>
                           )}
                           <span className={`inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-[4px] font-medium border ${
@@ -361,6 +411,13 @@ export const ForensicsDrawer: React.FC<Props> = ({
                         <div className="text-[var(--color-muted)] text-[11px] mt-0.5">
                           {alert.location} · Modality:{' '}
                           <span className="text-[var(--color-cool)] font-medium">{alert.modality}</span>
+                          {' · '}
+                          <span
+                            title={`UTC: ${formatUtcIso(alert.timestamp_utc)}`}
+                            className="font-mono tabular-nums text-[var(--color-ink)]"
+                          >
+                            {formatIstTime(alert.timestamp_utc)}
+                          </span>
                         </div>
                         {alert.officer_notes && (
                           <div className="text-[var(--color-ok)] text-[11px] mt-1 measured">
@@ -383,18 +440,20 @@ export const ForensicsDrawer: React.FC<Props> = ({
                         <button
                           onClick={() => handleAlertActionClick(alert.alert_id, 'CONFIRM')}
                           disabled={actingAlertId === alert.alert_id}
+                          aria-busy={actingAlertId === alert.alert_id}
                           className="flex items-center gap-1 px-3 py-1 bg-[var(--color-ok-soft)] hover:bg-[var(--color-ok)] hover:text-[var(--color-accent-ink)] text-[var(--color-ok)] border border-[var(--color-ok)] font-medium rounded-[var(--radius-pill)] transition-colors duration-150 disabled:opacity-50"
                         >
                           {actingAlertId === alert.alert_id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle className="w-3.5 h-3.5" />}
-                          <span>Confirm</span>
+                          <span>{actingAlertId === alert.alert_id ? 'Saving...' : 'Confirm'}</span>
                         </button>
                         <button
                           onClick={() => handleAlertActionClick(alert.alert_id, 'DISMISS')}
                           disabled={actingAlertId === alert.alert_id}
+                          aria-busy={actingAlertId === alert.alert_id}
                           className="flex items-center gap-1 px-3 py-1 bg-[var(--color-paper-2)] hover:bg-[var(--color-paper)] text-[var(--color-muted)] border border-[var(--color-rule)] font-medium rounded-[var(--radius-pill)] transition-colors duration-150 disabled:opacity-50"
                         >
-                          <XCircle className="w-3.5 h-3.5" />
-                          <span>Dismiss</span>
+                          {actingAlertId === alert.alert_id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <XCircle className="w-3.5 h-3.5" />}
+                          <span>{actingAlertId === alert.alert_id ? 'Saving...' : 'Dismiss'}</span>
                         </button>
                       </div>
                     ) : (
@@ -427,6 +486,7 @@ export const ForensicsDrawer: React.FC<Props> = ({
                             <button
                               onClick={() => handleDispatchCap(alert)}
                               disabled={dispatchingId === alert.alert_id}
+                              aria-busy={dispatchingId === alert.alert_id}
                               className="flex items-center gap-1 px-2.5 py-1 rounded-[var(--radius-pill)] bg-[var(--color-accent)] hover:brightness-105 text-[var(--color-accent-ink)] text-[11px] font-medium transition-colors disabled:opacity-50"
                             >
                               {dispatchingId === alert.alert_id ? <Loader2 className="w-3 h-3 animate-spin" /> : <FileCheck className="w-3 h-3" />}
@@ -447,14 +507,28 @@ export const ForensicsDrawer: React.FC<Props> = ({
                       </div>
                     )}
                     {alert.status === 'OFFICER_CONFIRMED' && capDispatches[alert.alert_id] && (
-                      <div className="w-full mt-1.5 p-2 rounded border border-[var(--color-rule)] bg-[var(--color-paper-2)] text-[11px] font-mono text-[var(--color-ink)] overflow-x-auto">
+                      <div className="w-full mt-1.5 p-2 rounded border border-[var(--color-rule)] bg-[var(--color-paper-2)] text-[11px] font-mono tabular-nums text-[var(--color-ink)] overflow-x-auto">
                         <div>
-                          CAP v1.2 · ID: <strong>{capDispatches[alert.alert_id].cap_json.identifier}</strong> · Sender: {capDispatches[alert.alert_id].cap_json.sender} · Severity: {capDispatches[alert.alert_id].cap_json.info.severity} · Urgency: {capDispatches[alert.alert_id].cap_json.info.urgency}
+                          CAP v1.2 · ID: <strong>{capDispatches[alert.alert_id].cap_json.identifier}</strong> · Sender: {capDispatches[alert.alert_id].cap_json.sender} · Severity: {capDispatches[alert.alert_id].cap_json.info.severity} · Urgency: {capDispatches[alert.alert_id].cap_json.info.urgency} · Sent (UTC):{' '}
+                          <strong title={`IST: ${formatIstDateTime(capDispatches[alert.alert_id].cap_json.sent)}`}>
+                            {formatUtcIso(capDispatches[alert.alert_id].cap_json.sent)}
+                          </strong>
                         </div>
                         <div className="text-[var(--color-muted)] mt-0.5">
                           Area: {capDispatches[alert.alert_id].cap_json.info.area.areaDesc} ({capDispatches[alert.alert_id].cap_json.info.area.circle})
                           {capDispatches[alert.alert_id].assigned_unit && (
-                            <> · Unit: <strong>{capDispatches[alert.alert_id].assigned_unit}</strong> ({capDispatches[alert.alert_id].distance_m}m, ETA {capDispatches[alert.alert_id].eta_sec}s)</>
+                            <>
+                              {' '}
+                              · Unit: <strong>{capDispatches[alert.alert_id].assigned_unit}</strong> (
+                              <span className="inline-block min-w-[52px] text-right font-mono tabular-nums">
+                                {capDispatches[alert.alert_id].distance_m?.toFixed(1) ?? '—'}m
+                              </span>
+                              , ETA{' '}
+                              <span className="inline-block min-w-[40px] text-right font-mono tabular-nums">
+                                {capDispatches[alert.alert_id].eta_sec?.toFixed(1) ?? '—'}s
+                              </span>
+                              )
+                            </>
                           )}
                         </div>
                       </div>
@@ -478,8 +552,9 @@ export const ForensicsDrawer: React.FC<Props> = ({
                       <div className="text-xs font-medium text-[var(--color-ink)] flex items-center gap-2">
                         <Lock className="w-4 h-4 text-[var(--color-cool)]" />
                         <span>Sealed evidence: {sealedEvidence.evidence_id}</span>
-                        <span className="text-[10px] px-1.5 py-0.5 rounded-[4px] bg-[var(--color-ok-soft)] text-[var(--color-ok)] border border-[var(--color-ok)]">
-                          Sealed
+                        <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-[4px] bg-[var(--color-ok-soft)] text-[var(--color-ok)] border border-[var(--color-ok)]">
+                          <CheckCircle className="w-2.5 h-2.5 shrink-0" />
+                          <span>Sealed</span>
                         </span>
                       </div>
                       <div className="text-[11px] text-[var(--color-muted)] mt-0.5">
@@ -491,6 +566,7 @@ export const ForensicsDrawer: React.FC<Props> = ({
                       <button
                         onClick={onSealBuffer}
                         disabled={isSealing}
+                        aria-busy={isSealing}
                         className="flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-pill)] bg-[var(--color-accent)] text-[var(--color-accent-ink)] font-medium transition-colors duration-150 disabled:opacity-50"
                       >
                         {isSealing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Lock className="w-3.5 h-3.5" />}
@@ -523,6 +599,7 @@ export const ForensicsDrawer: React.FC<Props> = ({
                       <button
                         onClick={handleExportAar}
                         disabled={isExportingAar}
+                        aria-busy={isExportingAar}
                         className="flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-pill)] bg-[var(--color-paper-2)] hover:bg-[var(--color-paper)] text-[var(--color-ink-2)] border border-[var(--color-rule-2)] font-medium transition-colors duration-150 disabled:opacity-50"
                       >
                         {isExportingAar ? <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--color-cool)]" /> : <Download className="w-3.5 h-3.5 text-[var(--color-cool)]" />}
@@ -532,6 +609,7 @@ export const ForensicsDrawer: React.FC<Props> = ({
                         <button
                           onClick={handlePurgeClick}
                           disabled={isPurging}
+                          aria-busy={isPurging}
                           className="flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-pill)] bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 font-medium transition-colors duration-150 disabled:opacity-50"
                         >
                           {isPurging && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
@@ -557,40 +635,54 @@ export const ForensicsDrawer: React.FC<Props> = ({
                     </div>
                     <div className="bg-[var(--color-paper-2)] p-2.5 rounded-[var(--radius-card)] border border-[var(--color-rule)]">
                       <div className="text-[var(--color-muted)] text-[10px]">Frame range sealed</div>
-                      <div className="text-[var(--color-ink)] mt-0.5">
+                      <div className="text-[var(--color-ink)] mt-0.5 font-mono tabular-nums">
                         #{sealedEvidence.frame_range[0]} to #{sealedEvidence.frame_range[1]} ({sealedEvidence.total_frames_sealed} frames, {sealedEvidence.buffer_duration_seconds}s)
                       </div>
                     </div>
                     <div className="bg-[var(--color-paper-2)] p-2.5 rounded-[var(--radius-card)] border border-[var(--color-rule)]">
-                      <div className="text-[var(--color-muted)] text-[10px]">Seal requested by</div>
-                      <div className="text-[var(--color-ink)] mt-0.5">
-                        {sealedEvidence.requested_by}
+                      <div className="text-[var(--color-muted)] text-[10px]">Sealed Timestamp (UTC statutory) · Requested By</div>
+                      <div className="text-[var(--color-ink)] mt-0.5 font-mono tabular-nums">
+                        <span title={`IST: ${formatIstDateTime(sealedEvidence.sealed_utc)}`}>
+                          {formatUtcIso(sealedEvidence.sealed_utc)}
+                        </span>{' '}
+                        <span className="text-[var(--color-muted)]">({formatIstTime(sealedEvidence.sealed_utc)}) · {sealedEvidence.requested_by}</span>
                       </div>
                     </div>
                   </div>
                 </div>
               ) : (
-                <div className="text-center py-6 text-[var(--color-muted)] space-y-2">
-                  <p>No evidence incident currently locked in the vault.</p>
-                  <div className="flex flex-wrap items-center justify-center gap-2">
+                <div className="text-center py-5 px-4 border border-dashed border-[var(--color-rule)] rounded-[var(--radius-card)] bg-[var(--color-paper-2)] text-[var(--color-muted)] flex flex-col items-center gap-2">
+                  <div className="p-2 rounded-full bg-blue-50 border border-blue-200 text-blue-700">
+                    <Lock className="w-4 h-4" />
+                  </div>
+                  <div className="font-medium text-[var(--color-ink)]">
+                    No BSA-2023 evidence bundle sealed yet — volatile ring buffer holds live hashed frames
+                  </div>
+                  <div className="text-[11px] text-[var(--color-muted)]">
+                    Next step: Click &quot;Seal 30s RAM Buffer&quot; to create a tamper-evident SHA-256 chain bundle and Section 63(4) integrity PDF.
+                  </div>
+                  <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
                     <button
                       onClick={onSealBuffer}
                       disabled={isSealing}
+                      aria-busy={isSealing}
                       className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-[var(--radius-pill)] bg-[var(--color-accent)] text-[var(--color-accent-ink)] font-medium transition-colors duration-150 disabled:opacity-50"
                     >
-                      {isSealing && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                      {isSealing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Lock className="w-3.5 h-3.5" />}
                       <span>{isSealing ? 'Sealing...' : 'Seal 30s RAM Buffer'}</span>
                     </button>
                     <button
                       onClick={onOpenTamperModal}
-                      className="px-4 py-1.5 rounded-[var(--radius-pill)] bg-[var(--color-paper-2)] text-[var(--color-ink-2)] border border-[var(--color-rule-2)] font-medium"
+                      className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-[var(--radius-pill)] bg-[var(--color-paper-2)] text-[var(--color-ink-2)] border border-[var(--color-rule-2)] font-medium"
                     >
-                      Verify File Integrity
+                      <FileCheck className="w-3.5 h-3.5 text-[var(--color-cool)]" />
+                      <span>Verify File Integrity</span>
                     </button>
                     {onPurgeUnsealed && (
                       <button
                         onClick={handlePurgeClick}
                         disabled={isPurging}
+                        aria-busy={isPurging}
                         className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-[var(--radius-pill)] bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 font-medium transition-colors duration-150 disabled:opacity-50"
                       >
                         {isPurging && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
@@ -608,7 +700,11 @@ export const ForensicsDrawer: React.FC<Props> = ({
             <div>
               <div className="flex items-center justify-between mb-2.5">
                 <span className="text-xs font-medium text-[var(--color-ink)]">
-                  Active mission watchlist ({watchlist.length} registered targets)
+                  Active mission watchlist (
+                  <span className="inline-block min-w-[16px] text-center font-mono tabular-nums">
+                    {watchlist.length}
+                  </span>{' '}
+                  registered targets)
                 </span>
                 <button
                   onClick={() => setShowAddModal(true)}
@@ -620,10 +716,16 @@ export const ForensicsDrawer: React.FC<Props> = ({
               </div>
 
               {watchlist.length === 0 ? (
-                <div className="text-[var(--color-muted)] text-center py-6 flex flex-col items-center gap-2 border border-dashed border-[var(--color-rule)] rounded-[var(--radius-card)] bg-[var(--color-paper-3)]">
-                  <UserPlus className="w-5 h-5 text-[var(--color-cool)]" />
-                  <div className="font-medium text-[var(--color-ink)]">No lookout targets registered</div>
-                  <div className="text-[11px]">Upload a person crop or clothing color profile to enable live HSV Re-ID matching.</div>
+                <div className="text-[var(--color-muted)] text-center py-5 px-4 flex flex-col items-center gap-1.5 border border-dashed border-[var(--color-rule)] rounded-[var(--radius-card)] bg-[var(--color-paper-3)]">
+                  <div className="p-2 rounded-full bg-blue-50 border border-blue-200 text-blue-700">
+                    <UserPlus className="w-4 h-4" />
+                  </div>
+                  <div className="font-medium text-[var(--color-ink)]">
+                    No lookout targets registered — HSV torso Re-ID matcher standing by
+                  </div>
+                  <div className="text-[11px] text-[var(--color-muted)]">
+                    Next step: Click &quot;Register lookout target&quot; to upload a reference crop or clothing color profile for UAV-01 → UAV-02 tracking.
+                  </div>
                 </div>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
@@ -644,13 +746,17 @@ export const ForensicsDrawer: React.FC<Props> = ({
                       <div className="text-[11px] text-[var(--color-muted)] mt-0.5 truncate">
                         {tgt.upper_color} · {tgt.lower_color}
                       </div>
-                      <div className="text-[10px] text-[var(--color-muted)] mt-0.5 truncate">
-                        {tgt.fir_reference}
+                      <div className="text-[10px] text-[var(--color-muted)] mt-0.5 truncate font-mono tabular-nums">
+                        {tgt.fir_reference} ·{' '}
+                        <span title={`UTC: ${formatUtcIso(tgt.registered_at)}`}>
+                          {formatIstTime(tgt.registered_at)}
+                        </span>
                       </div>
                       {onHandoverTarget && (
                         <button
                           onClick={() => handleHandoverClick(tgt.target_id)}
                           disabled={handoverId === tgt.target_id}
+                          aria-busy={handoverId === tgt.target_id}
                           className="mt-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[var(--color-paper-2)] hover:bg-[var(--color-cool)] hover:text-white border border-[var(--color-rule)] text-[10px] font-medium text-[var(--color-cool)] transition-colors disabled:opacity-50"
                         >
                           {handoverId === tgt.target_id && <Loader2 className="w-2.5 h-2.5 animate-spin" />}
@@ -669,7 +775,12 @@ export const ForensicsDrawer: React.FC<Props> = ({
 
       {/* Target Registration Modal */}
       {showAddModal && (
-        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Register Lookout or Watchlist Target"
+          className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
+        >
           <div className="bg-[var(--color-paper-2)] border border-[var(--color-rule)] rounded-[var(--radius-card)] max-w-md w-full p-5 space-y-4 shadow-xl">
             <div className="flex items-center justify-between border-b border-[var(--color-rule)] pb-2.5">
               <div className="font-medium text-[var(--color-ink)] text-sm flex items-center gap-2">
@@ -677,8 +788,11 @@ export const ForensicsDrawer: React.FC<Props> = ({
                 <span>Register Lookout / Watchlist Target</span>
               </div>
               <button
+                type="button"
                 onClick={() => setShowAddModal(false)}
-                className="text-[var(--color-muted)] hover:text-[var(--color-ink)] text-sm"
+                aria-label="Close lookout registration modal"
+                title="Close"
+                className="text-[var(--color-muted)] hover:text-[var(--color-ink)] text-sm p-1 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
               >
                 ✕
               </button>
@@ -777,6 +891,7 @@ export const ForensicsDrawer: React.FC<Props> = ({
                 <button
                   type="submit"
                   disabled={isRegistering}
+                  aria-busy={isRegistering}
                   className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-[var(--radius-pill)] bg-[var(--color-accent)] text-[var(--color-accent-ink)] font-medium disabled:opacity-50"
                 >
                   {isRegistering && <Loader2 className="w-3.5 h-3.5 animate-spin" />}

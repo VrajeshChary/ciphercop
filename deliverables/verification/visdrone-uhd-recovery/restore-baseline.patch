@@ -1,0 +1,243 @@
+--- a/backend/edge_pipeline.py
++++ b/backend/edge_pipeline.py
+@@ -12,7 +12,6 @@
+ cv2.setUseOptimized(True)
+ from dataclasses import dataclass
+ from functools import lru_cache
+-from itertools import groupby
+ from pathlib import Path
+ from backend.aerial_support import AerialSupport
+ from backend.aerial_detector import AerialPersonDetector, box_iou
+@@ -355,26 +354,6 @@
+     return rate_per_min, eta_sec
+ 
+ 
+-def _crowd_flow_cells(flow, mag, ang):
+-    """Summarize the flow grid once for all frames that reuse this flow field."""
+-    fh, fw = flow.shape[:2]
+-    cw, ch = fw // 8, fh // 6
+-    result = []
+-    for r in range(6):
+-        y = slice(r * ch, (r + 1) * ch if r < 5 else fh)
+-        for c in range(8):
+-            x = slice(c * cw, (c + 1) * cw if c < 7 else fw)
+-            cell_mag = mag[y, x]
+-            active = cell_mag > 0.8
+-            n_active = int(np.count_nonzero(active))
+-            turbulence = float(np.std(ang[y, x][active])) if n_active >= 4 else 0.0
+-            speed = float(np.mean(cell_mag[active])) if n_active else 0.0
+-            dx = float(np.mean(flow[y, x, 0]))
+-            dy = float(np.mean(flow[y, x, 1]))
+-            result.append((n_active, turbulence, speed, dx, dy))
+-    return result
+-
+-
+ def render_crowd_flow_overlay(
+     frame: np.ndarray,
+     flow: Optional[np.ndarray],
+@@ -383,7 +362,6 @@
+     angular_std: Optional[float],
+     mag: Optional[np.ndarray] = None,
+     ang: Optional[np.ndarray] = None,
+-    cell_motion=None,
+ ) -> np.ndarray:
+     """Render a semi-transparent optical-flow/density grid and turbulence arrows onto frame."""
+     if flow is None or frame is None or frame.size == 0:
+@@ -393,10 +371,8 @@
+     cols, rows = 8, 6
+     cw, ch = fw // cols, fh // rows
+ 
+-    if cell_motion is None:
+-        if mag is None or ang is None:
+-            mag, ang = cv2.cartToPolar(flow[..., 0], flow[..., 1])
+-        cell_motion = _crowd_flow_cells(flow, mag, ang)
++    if mag is None or ang is None:
++        mag, ang = cv2.cartToPolar(flow[..., 0], flow[..., 1])
+     sx, sy = fw / max(1.0, float(w)), fh / max(1.0, float(h))
+     cell_counts = np.zeros((rows, cols), dtype=np.int32)
+     for x1, y1, x2, y2 in person_boxes:
+@@ -408,13 +384,19 @@
+     cell_w = w / cols
+     cell_h = h / rows
+     for r in range(rows):
++        y0, y1 = r * ch, (r + 1) * ch if r < rows - 1 else fh
+         py0, py1 = int(round(r * cell_h)), int(round((r + 1) * cell_h))
+         for c in range(cols):
++            x0, x1 = c * cw, (c + 1) * cw if c < cols - 1 else fw
+             px0, px1 = int(round(c * cell_w)), int(round((c + 1) * cell_w))
+-            n_active, cell_turb, cell_speed, dx, dy = cell_motion[r * cols + c]
++            cell_mag = mag[y0:y1, x0:x1]
++            active = cell_mag > 0.8
++            n_active = int(np.count_nonzero(active))
+             local_count = int(cell_counts[r, c])
+             if n_active == 0 and local_count == 0:
+                 continue
++            cell_turb = float(np.std(ang[y0:y1, x0:x1][active])) if n_active >= 4 else 0.0
++            cell_speed = float(np.mean(cell_mag[active])) if n_active > 0 else 0.0
+ 
+             is_crimson = (
+                 (density_ppm2 is not None and density_ppm2 >= 4.5 and (local_count > 0 or cell_turb > 1.0))
+@@ -438,7 +420,9 @@
+                 roi = frame[py0:py1, px0:px1]
+                 cv2.add(roi, tint, dst=roi)
+             if is_crimson or is_amber or cell_speed > 1.2:
+-                arrow_cells.append((c * cw + cw // 2, r * ch + ch // 2, dx, dy, arrow_col))
++                dx = float(np.mean(flow[y0:y1, x0:x1, 0]))
++                dy = float(np.mean(flow[y0:y1, x0:x1, 1]))
++                arrow_cells.append((x0 + cw // 2, y0 + ch // 2, dx, dy, arrow_col))
+ 
+     inv_sx, inv_sy = w / float(fw), h / float(fh)
+     for cx, cy, dx, dy, color in arrow_cells:
+@@ -488,7 +472,6 @@
+         self._cached_flow: Optional[np.ndarray] = None
+         self._cached_mag: Optional[np.ndarray] = None
+         self._cached_ang: Optional[np.ndarray] = None
+-        self._cached_overlay_cells = None
+         self._cached_motion: Tuple[Optional[float], Optional[float]] = (None, None)
+         self._frame_queue: Optional[queue.Queue] = None
+         self._reader_stop: Optional[threading.Event] = None
+@@ -648,7 +631,6 @@
+             self._zone_entry_time = {}
+             self._density_window = deque(maxlen=30)
+             self._cached_flow = None
+-            self._cached_overlay_cells = None
+             self._cached_mag = None
+             self._cached_ang = None
+             self._cached_motion = (None, None)
+@@ -912,7 +894,6 @@
+                     self._last_crops = {}
+                     self._zone_entry_time = {}
+                     self._cached_flow = None
+-                    self._cached_overlay_cells = None
+                     self._cached_mag = None
+                     self._cached_ang = None
+                     self._cached_motion = (None, None)
+@@ -939,7 +920,6 @@
+             if motion is not None:
+                 angular_std, mean_speed, flow, mag, ang = motion
+                 self._cached_flow, self._cached_mag, self._cached_ang = flow, mag, ang
+-                self._cached_overlay_cells = None
+                 self._cached_motion = (angular_std, mean_speed)
+             else:
+                 angular_std, mean_speed = self._cached_motion
+@@ -1088,26 +1068,23 @@
+             if vision_mode != "rgb":
+                 annotated = apply_vision_mode(annotated, vision_mode)
+             if show_flow_overlay and flow is not None:
+-                if self._cached_overlay_cells is None:
+-                    self._cached_overlay_cells = _crowd_flow_cells(flow, mag, ang)
+                 annotated = render_crowd_flow_overlay(
+                     annotated,
+                     flow,
+                     disp_people_boxes,
+                     crowd.get("density_ppm2"),
+                     crowd.get("flow_angular_turbulence"),
+-                    cell_motion=self._cached_overlay_cells,
++                    mag=mag,
++                    ang=ang,
+                 )
+             if disp_poly is not None:
+                 cv2.polylines(annotated, [disp_poly], True, (40, 40, 235), 2)
+                 cv2.putText(annotated, "VIP / BARRICADE ZONE", (int(disp_poly[0][0]) + 6, int(disp_poly[0][1]) + 20),
+                             cv2.FONT_HERSHEY_SIMPLEX, 0.55, (40, 40, 235), 2, cv2.LINE_AA)
+-            trails = ((trail_colors.get(tid, (220, 190, 40)), trail)
+-                      for tid, trail in self._trails.items() if len(trail) >= 2)
+-            for color, group in groupby(trails, key=lambda item: item[0]):
+-                points = [np.asarray([(int(tx * sx), int(ty * sy)) for tx, ty in trail], dtype=np.int32)
+-                          for _, trail in group]
+-                cv2.polylines(annotated, points, False, color, 2, cv2.LINE_AA)
++            for tid, trail in self._trails.items():
++                if len(trail) >= 2:
++                    pts = np.asarray([(int(tx * sx), int(ty * sy)) for tx, ty in trail], dtype=np.int32).reshape(-1, 1, 2)
++                    cv2.polylines(annotated, [pts], False, trail_colors.get(tid, (220, 190, 40)), 2, cv2.LINE_AA)
+             for detection in detections:
+                 x1, y1, x2, y2 = detection["bbox"]
+                 cv2.rectangle(annotated, (int(x1 * sx), int(y1 * sy)), (int(x2 * sx), int(y2 * sy)), (200, 210, 220), 1)
+--- a/backend/aerial_detector.py
++++ b/backend/aerial_detector.py
+@@ -81,7 +81,6 @@
+         self.previous_patches = None
+         self.rider_boxes = None
+         self.rider_matches = np.empty(0, bool)
+-        self.tiled = False
+ 
+     def _source_xywh(self, positions, left, top, scale):
+         boxes = positions.T * [self.width, self.height, self.width, self.height]
+@@ -91,7 +90,7 @@
+         boxes[:, :2] -= [left, top]
+         return boxes / scale
+ 
+-    def proposals(self, frame, collect_riders=True):
++    def proposals(self, frame):
+         h, w = frame.shape[:2]
+         scale = min(self.width / w, self.height / h)
+         nw, nh = max(1, round(w * scale)), max(1, round(h * scale))
+@@ -114,7 +113,7 @@
+         rows = np.column_stack((boxes, confidence, classes[keep]))[indices].astype(np.float32)
+         people = rows[rows[:, 5] < 2, :4]
+         height = people[:, 3] - people[:, 1]
+-        if (collect_riders and len(people) >= 5 and np.count_nonzero((rows[:, 5] == 3) & (rows[:, 4] >= .25)) >= 12
++        if (len(people) >= 5 and np.count_nonzero((rows[:, 5] == 3) & (rows[:, 4] >= .25)) >= 12
+                 and 2 * np.count_nonzero(height <= 36) >= len(people)):
+             # EdgeFirst VisDrone classes bicycle, tricycle, awning-tricycle and motor.
+             rider_score = np.maximum.reduce((output[6], output[10], output[11], output[13]))
+@@ -122,26 +121,6 @@
+             self.rider_boxes = self._source_xywh(output[:4, riders], left, top, scale)
+             self.rider_boxes[:, 2:] += self.rider_boxes[:, :2]
+         return rows
+-
+-    def _tiled_proposals(self, frame):
+-        """Run overlapping views with less downsampling than the full frame."""
+-        h, w = frame.shape[:2]
+-        tile_w, tile_h = round(w * .59), round(h * .59)
+-        views = []
+-        for y in (0, h - tile_h):
+-            for x in (0, w - tile_w):
+-                rows = self.proposals(frame[y:y + tile_h, x:x + tile_w], collect_riders=False)
+-                rows[:, :4] += (x, y, x, y)
+-                views.append(rows)
+-        proposals = np.concatenate(views)
+-        groups = []
+-        for is_person in (True, False):
+-            rows = proposals[(proposals[:, 5] < 2) == is_person]
+-            xywh = rows[:, :4].copy()
+-            xywh[:, 2:4] -= xywh[:, :2]
+-            keep = np.asarray(cv2.dnn.NMSBoxes(xywh.tolist(), rows[:, 4].tolist(), .055, .45), dtype=int)
+-            groups.append(rows[keep])
+-        return np.concatenate(groups)
+ 
+     def select(self, rows, gray):
+         self.previous_patches = None
+@@ -189,16 +168,12 @@
+         people_class = people[:, 5]
+         cutoff = .46 + .04 * people_class - .08 * relative_motion - .19 * crowding
+         cutoff -= small * (.15 - .09 * crowding - .08 * people_class)
+-        if self.tiled:
+-            # The closer views already localize small boxes. Retain weaker
+-            # proposals when another detector pass independently supports them.
+-            cutoff[small] = .18
+         self.accepted = (confidence >= .09) & ((pair_score >= cutoff) | (confidence >= cutoff + .20))
+         size = people[:, 2:4] - people[:, :2]
+         margin = .015 * size
+         # Calibrate the reported extent only. Flow and patch verification
+         # continue to sample the original detector box.
+-        margin[small] = 0 if self.tiled else size[small] * np.array([.221, -.01075], dtype=np.float32)
++        margin[small] = size[small] * np.array([.221, -.01075], dtype=np.float32)
+         people[:, :2] -= margin
+         people[:, 2:4] += margin
+         self.adjustment = people[:, :4] - self.previous[:, :4]
+@@ -245,13 +220,12 @@
+             self.reset()
+         self.flow_scale = flow_scale
+         self.thumbnail = thumbnail
+-        self.tiled = max(frame.shape[:2]) >= 3200 and min(frame.shape[:2]) >= 1600
+         if self.frames_since_detection in (1, 2) and len(self.previous) + len(self.cars):
+             self.frames_since_detection += 1
+             self.method = "optical_flow_and_patch_check"
+             return self.verify_motion(gray)
+         self.rider_boxes = None
+-        rows = self._tiled_proposals(frame) if self.tiled else self.proposals(frame)
++        rows = self.proposals(frame)
+         self.mirror = not self.mirror
+         self.frames_since_detection = 1
+         self.method = "detector"

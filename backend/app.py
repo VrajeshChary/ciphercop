@@ -3,10 +3,12 @@ import base64
 import hashlib
 import json
 import logging
+import math
 import os
 import time
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
-from typing import List, Optional, Tuple
+from typing import Any, List, Optional, Tuple
 
 import cv2
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
@@ -14,6 +16,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.datastructures import MutableHeaders
 
 from backend.homography_gis import project_fov_and_targets, validate_telemetry_kinematics
 from backend.routers import auth, forensics, media, missions as missions_router
@@ -43,11 +46,30 @@ OPENAPI_TAGS = [
     {"name": "telemetry", "description": "UAV kinematic telemetry ingestion, GPS spoofing guard, & live stream state."},
 ]
 
+@asynccontextmanager
+async def lifespan(_fastapi_app: FastAPI):
+    """Ensure clean CV capture startup and daemon reader shutdown on Ctrl+C / SIGTERM."""
+    stream_state["is_running"] = True
+    with frame_lock:
+        if (cv_pipeline.cap is None or not cv_pipeline.cap.isOpened()) and cv_pipeline.video_source:
+            try:
+                cv_pipeline.open_video(cv_pipeline.video_source)
+            except (ValueError, TimeoutError) as exc:
+                logging.getLogger(__name__).warning("Deferred video open on startup: %s", exc)
+    try:
+        yield
+    finally:
+        stream_state["is_running"] = False
+        cv_pipeline.stop(shutdown_workers=True)
+        audit_logger.info("GATEWAY_SHUTDOWN")
+
+
 app = FastAPI(
     title="GarudaSense Tactical Command Gateway — CipherCop 2026",
     description="Edge-Native Aerial Vision, Crowd Fluid Dynamics, NEXTGEN TGERSS CAP v1.2 & BSA-2023 Digital Evidence Vault",
     version="2.4.0",
     openapi_tags=OPENAPI_TAGS,
+    lifespan=lifespan,
 )
 
 
@@ -63,13 +85,30 @@ async def http_exception_handler(request: Request, exc: HTTPException):
     )
 
 
+def _sanitize_validation_detail(value: Any) -> Any:
+    """Convert non-JSON values (NaN/Inf floats, bytes, exceptions) in validation errors into JSON-safe values."""
+    if value is None or isinstance(value, (bool, int, str)):
+        return value
+    if isinstance(value, float):
+        return value if math.isfinite(value) else str(value)
+    if isinstance(value, bytes):
+        return value.decode("utf-8", errors="replace")
+    if isinstance(value, BaseException):
+        return str(value)
+    if isinstance(value, dict):
+        return {str(k): _sanitize_validation_detail(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple, set)):
+        return [_sanitize_validation_detail(item) for item in value]
+    return str(value)
+
+
 @app.exception_handler(RequestValidationError)
 async def validation_exception_handler(request: Request, exc: RequestValidationError):
     return JSONResponse(
         status_code=422,
         content={
             "error": "VALIDATION_ERROR",
-            "detail": exc.errors(),
+            "detail": _sanitize_validation_detail(exc.errors()),
             "timestamp_utc": datetime.now(timezone.utc).isoformat(),
         },
     )
@@ -100,6 +139,38 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+class SecurityHeadersMiddleware:
+    """Attach security headers and route-scoped Cache-Control policy on HTTP responses."""
+
+    def __init__(self, asgi_app):
+        self.app = asgi_app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        path = scope.get("path", "")
+
+        async def send_with_headers(message):
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                headers.setdefault("X-Content-Type-Options", "nosniff")
+                headers.setdefault("X-Frame-Options", "DENY")
+                headers.setdefault("Referrer-Policy", "no-referrer")
+                if path.startswith("/api/") or path == "/healthz":
+                    headers["Cache-Control"] = "no-store"
+                elif path.startswith("/assets/"):
+                    headers.setdefault("Cache-Control", "public, max-age=31536000, immutable")
+                elif path == "/" or path.endswith(".html"):
+                    headers.setdefault("Cache-Control", "no-cache")
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers)
+
+
+app.add_middleware(SecurityHeadersMiddleware)
 
 app.include_router(auth.router)
 app.include_router(missions_router.router)
@@ -312,14 +383,21 @@ async def websocket_live_stream(websocket: WebSocket, mission_id: str):
 @app.post("/api/v1/telemetry", tags=["telemetry"], summary="Ingest UAV telemetry with kinematic GPS spoofing guard")
 def ingest_telemetry_packet(packet: TelemetryPacket):
     """Project a caller-supplied packet with kinematic GPS spoofing/anomaly guard."""
-    ts = packet.timestamp if packet.timestamp is not None else time.time()
+    prev_telem = stream_state.get("last_valid_telemetry")
+    if packet.timestamp is not None:
+        ts = float(packet.timestamp)
+        ts_is_monotonic = False
+    else:
+        ts = time.monotonic()
+        ts_is_monotonic = True
+    prev_for_guard = prev_telem if (prev_telem and prev_telem.get("ts_is_monotonic") == ts_is_monotonic) else None
     check = validate_telemetry_kinematics(
         lat=packet.lat,
         lon=packet.lon,
         alt_m=packet.alt_m,
         pitch_deg=packet.pitch_deg,
         timestamp=ts,
-        prev_telemetry=stream_state.get("last_valid_telemetry"),
+        prev_telemetry=prev_for_guard,
     )
     if not check["valid"]:
         stream_state["telemetry_status"] = "GPS_ANOMALY_HOLD"
@@ -351,6 +429,7 @@ def ingest_telemetry_packet(packet: TelemetryPacket):
         "pitch_deg": packet.pitch_deg,
         "yaw_deg": packet.yaw_deg,
         "timestamp": ts,
+        "ts_is_monotonic": ts_is_monotonic,
     }
     stream_state["last_valid_geospatial"] = geo
     stream_state["telemetry_status"] = "NOMINAL"

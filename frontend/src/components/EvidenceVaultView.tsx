@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { SealedCertificate } from '../types';
 import { extractApiError, errorMessage } from '../utils/apiError';
+import { formatIstDateTime, formatIstTime, formatUtcIso } from '../utils/timeFormat';
 import {
   Lock,
   Download,
@@ -29,7 +30,7 @@ interface Props {
   onSealBuffer: () => void;
   isSealing: boolean;
   ringBufferCount: number;
-  onNotify?: (type: 'success' | 'error', message: string) => void;
+  onNotify?: (type: 'success' | 'warning' | 'error', message: string) => void;
 }
 
 export const EvidenceVaultView: React.FC<Props> = ({
@@ -48,6 +49,7 @@ export const EvidenceVaultView: React.FC<Props> = ({
 
   // 1. Verify original stored evidence file on disk
   const handleVerifyOriginalDisk = async () => {
+    if (isVerifying) return;
     setIsVerifying(true);
     setVerificationResult(null);
     setErrorMsg(null);
@@ -74,7 +76,7 @@ export const EvidenceVaultView: React.FC<Props> = ({
   // 2. User candidate file upload for independent cryptographic re-hashing
   const handleUploadAndVerify = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!candidateFile) return;
+    if (!candidateFile || isVerifying) return;
 
     setIsVerifying(true);
     setVerificationResult(null);
@@ -132,9 +134,10 @@ export const EvidenceVaultView: React.FC<Props> = ({
           <button
             onClick={onSealBuffer}
             disabled={isSealing || !ringBufferCount}
+            aria-busy={isSealing}
             className="flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-md text-xs font-semibold shadow-sm transition-colors disabled:opacity-50"
           >
-            <Lock className="w-4 h-4" />
+            {isSealing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Lock className="w-4 h-4" />}
             <span>{isSealing ? 'Sealing Cryptographic Buffer...' : 'Seal buffered frames'}</span>
           </button>
         </div>
@@ -150,14 +153,22 @@ export const EvidenceVaultView: React.FC<Props> = ({
                 <h3 className="font-bold text-slate-900 text-base">
                   Sealed evidence: {sealedEvidence.evidence_id}
                 </h3>
-                <span className="px-2 py-0.5 rounded text-xs font-semibold bg-emerald-100 text-emerald-800 border border-emerald-300">
-                  SEALED
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-semibold bg-emerald-100 text-emerald-800 border border-emerald-300">
+                  <CheckCircle2 className="w-3 h-3 text-emerald-700 shrink-0" />
+                  <span>SEALED</span>
                 </span>
               </div>
               <div className="text-xs text-slate-500 mt-0.5">
                 Mission: <span className="text-slate-700 font-medium">{sealedEvidence.mission_id}</span> ·
                 Device: <span className="text-slate-700 font-medium">{sealedEvidence.device_identifier}</span> ·
-                Sealed At: <span className="text-slate-700 font-medium measured">{new Date(sealedEvidence.sealed_utc).toLocaleString()}</span>
+                Sealed At (UTC):{' '}
+                <span
+                  title={`IST: ${formatIstDateTime(sealedEvidence.sealed_utc)}`}
+                  className="text-slate-700 font-medium font-mono tabular-nums"
+                >
+                  {formatUtcIso(sealedEvidence.sealed_utc)}
+                </span>{' '}
+                <span className="text-slate-500 font-mono tabular-nums">({formatIstTime(sealedEvidence.sealed_utc)})</span>
               </div>
             </div>
 
@@ -221,9 +232,10 @@ export const EvidenceVaultView: React.FC<Props> = ({
               <button
                 onClick={handleVerifyOriginalDisk}
                 disabled={isVerifying}
+                aria-busy={isVerifying}
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200 text-xs font-semibold transition-colors disabled:opacity-50"
               >
-                <ShieldCheck className="w-4 h-4" />
+                {isVerifying ? <Loader2 className="w-4 h-4 animate-spin" /> : <ShieldCheck className="w-4 h-4" />}
                 <span>{isVerifying ? 'Verifying...' : 'Verify Stored Record on Disk'}</span>
               </button>
             </div>
@@ -244,6 +256,7 @@ export const EvidenceVaultView: React.FC<Props> = ({
                 <button
                   type="submit"
                   disabled={!candidateFile || isVerifying}
+                  aria-busy={isVerifying}
                   className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-md bg-slate-900 hover:bg-slate-800 text-white font-medium text-xs transition-colors disabled:opacity-40"
                 >
                   {isVerifying && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
@@ -303,8 +316,16 @@ export const EvidenceVaultView: React.FC<Props> = ({
           </div>
         </div>
       ) : (
-        <div className="bg-white p-12 rounded-lg border border-slate-200 text-center text-slate-500 text-xs">
-          No sealed evidence records locked yet. Click "Seal buffered frames" above to lock an authentic forensic snapshot.
+        <div className="bg-white p-10 rounded-lg border border-dashed border-slate-300 text-center text-slate-500 text-xs flex flex-col items-center gap-2">
+          <div className="p-2.5 rounded-full bg-blue-50 border border-blue-200 text-blue-700">
+            <Lock className="w-5 h-5" />
+          </div>
+          <div className="font-semibold text-slate-900">
+            No BSA-2023 evidence bundle locked in vault yet
+          </div>
+          <div className="text-[11px] text-slate-500">
+            Next step: Click &quot;Seal buffered frames&quot; above once the volatile RAM ring buffer captures frames to freeze SHA-256 chain custody.
+          </div>
         </div>
       )}
     </div>

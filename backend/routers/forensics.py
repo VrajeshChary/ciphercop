@@ -20,15 +20,16 @@ router = APIRouter(tags=["forensics"])
 )
 def seal_evidence(request: Request, mission_id: str, evidence_id: str, notes: str = Form(""), user: Dict = Depends(get_current_user)):
     seal_rate_limiter.check(request)
-    validate_safe_id(mission_id, "mission_id")
-    validate_safe_id(evidence_id, "evidence_id")
+    mission_id = validate_safe_id(mission_id, "mission_id")
+    evidence_id = validate_safe_id(evidence_id, "evidence_id")
+    clean_notes = notes.strip()
     vault = get_vault()
     try:
         cert = vault.seal_incident(
             evidence_id=evidence_id,
             mission_id=mission_id,
             officer_id=user.get("username", ""),
-            notes=notes,
+            notes=clean_notes,
         )
         bundle_path = os.path.join(vault.storage_dir, cert["storage_files"]["original_file"])
         db.save_sealed_record(cert, file_path=bundle_path)
@@ -51,7 +52,13 @@ def seal_evidence(request: Request, mission_id: str, evidence_id: str, notes: st
     except FileExistsError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        msg = str(exc)
+        if "no frames available" in msg.lower():
+            raise HTTPException(
+                status_code=409,
+                detail="RAM ring buffer is empty; wait 1 second for live frames",
+            ) from exc
+        raise HTTPException(status_code=400, detail=msg) from exc
 
 
 @router.get("/api/v1/evidence/list")
@@ -62,7 +69,7 @@ def list_sealed_evidence():
 @router.get("/api/v1/evidence/{evidence_id}/download_pdf")
 @router.get("/api/v1/evidence/{evidence_id}/pdf")
 def download_evidence_pdf(evidence_id: str):
-    validate_safe_id(evidence_id, "evidence_id")
+    evidence_id = validate_safe_id(evidence_id, "evidence_id")
     if not HAS_REPORTLAB:
         raise HTTPException(status_code=501, detail="PDF generation requires ReportLab.")
     record = get_vault().get_sealed_certificate(evidence_id)
@@ -73,13 +80,13 @@ def download_evidence_pdf(evidence_id: str):
     return Response(
         content=buffer.getvalue(),
         media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="Integrity_Report_{record["evidence_id"]}.pdf"'},
+        headers={"Content-Disposition": f'attachment; filename="GarudaSense_BSA63_{record["evidence_id"]}.pdf"'},
     )
 
 
 @router.post("/api/v1/evidence/verify")
 def verify_evidence(evidence_id: str = Form(...), file: UploadFile = File(...)):
-    validate_safe_id(evidence_id, "evidence_id")
+    evidence_id = validate_safe_id(evidence_id, "evidence_id")
     enforce_upload_stream_size(file)
     vault = get_vault()
     if vault.get_sealed_certificate(evidence_id) is None:
@@ -90,7 +97,7 @@ def verify_evidence(evidence_id: str = Form(...), file: UploadFile = File(...)):
 
 @router.post("/api/v1/evidence/{evidence_id}/verify-original")
 def verify_original(evidence_id: str):
-    validate_safe_id(evidence_id, "evidence_id")
+    evidence_id = validate_safe_id(evidence_id, "evidence_id")
     result = get_vault().verify_file_on_disk(evidence_id)
     if result["status"] in {"UNKNOWN_EVIDENCE_ID", "FILE_NOT_FOUND_ON_DISK"}:
         raise HTTPException(status_code=404, detail=result["message"])
@@ -100,8 +107,11 @@ def verify_original(evidence_id: str):
 @router.get("/api/v1/evidence/{evidence_id}/bundle")
 @router.get("/api/v1/evidence/{evidence_id}/download_clip")
 def download_evidence_bundle(evidence_id: str):
-    validate_safe_id(evidence_id, "evidence_id")
+    evidence_id = validate_safe_id(evidence_id, "evidence_id")
     path = get_vault().get_bundle_path(evidence_id)
     if not path or not os.path.isfile(path):
         raise HTTPException(status_code=404, detail="Stored evidence file unavailable.")
-    return FileResponse(path, media_type="application/octet-stream", filename=os.path.basename(path))
+    is_mp4 = path.lower().endswith(".mp4")
+    media_type = "video/mp4" if is_mp4 else "application/octet-stream"
+    ext = "mp4" if is_mp4 else "bin"
+    return FileResponse(path, media_type=media_type, filename=f"GarudaSense_Sealed_{evidence_id}.{ext}")

@@ -62,7 +62,7 @@ def test_seal_survives_restart_and_duplicate_is_rejected(tmp_path, monkeypatch):
         assert client.post("/api/v1/evidence/seal/mission/EV-RESTART").status_code == 409
         report = client.get("/api/v1/evidence/EV-RESTART/pdf")
         assert report.content.startswith(b"%PDF")
-        assert "Integrity_Report" in report.headers["content-disposition"]
+        assert "GarudaSense_BSA63_EV-RESTART.pdf" in report.headers["content-disposition"]
 
     def attempt(vault):
         try:

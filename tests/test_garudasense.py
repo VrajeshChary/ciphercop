@@ -25,6 +25,14 @@ from backend.app import app
 
 client = TestClient(app)
 
+
+@pytest.fixture(scope="module", autouse=True)
+def _ensure_module_pipeline_ready():
+    client.post("/api/v1/demo/reset")
+    yield
+    client.post("/api/v1/demo/reset")
+
+
 def test_healthz_endpoint():
     response = client.get("/healthz")
     assert response.status_code == 200
@@ -287,7 +295,7 @@ def test_detector_failure_and_matched_color_never_generate_identities(tmp_path, 
     assert metrics["density_ppm2"] is None
     assert quality.to_dict()["allow_frt"] is False
     assert annotated[13:26, 18:45].std() < 20  # Detection stays blurred.
-    pipeline.cap.release()
+    pipeline.close()
     with pytest.raises(RuntimeError, match="No readable video"):
         pipeline.process_next_frame({}, watchlist)
 
@@ -348,7 +356,7 @@ def test_watchlist_hsv_appearance_matching_and_quality_gate(tmp_path):
         privacy_blur=True,
         show_flow_overlay=False,
     )
-    pipeline.cap.release()
+    pipeline.close()
     assert len(tracked) == 1
     assert tracked[0]["track_id"].startswith("TRK-")
     assert tracked[0]["is_watchlist_match"] is True
@@ -383,7 +391,7 @@ def test_crowd_flow_overlay_rendering(tmp_path):
     pipeline.detect_pedestrians = lambda img: []
     pipeline.process_next_frame({}, {}, show_flow_overlay=True)
     out_frame, _, crowd, _ = pipeline.process_next_frame({}, {}, show_flow_overlay=True)
-    pipeline.cap.release()
+    pipeline.close()
     assert out_frame.shape == (240, 320, 3)
     assert crowd["flow_angular_turbulence"] is not None
 
@@ -534,7 +542,7 @@ def test_geofence_breach_dwell_and_trajectory_trails(tmp_path):
     # Simulate > 2.0s dwell inside restricted zone
     pipeline._zone_entry_time[tid] = time.monotonic() - 2.5
     _, tracked_2, crowd_2, _ = pipeline.process_next_frame({}, {}, geofence_enabled=True, show_flow_overlay=False)
-    pipeline.cap.release()
+    pipeline.close()
     assert tracked_2[0]["geofence_breach"] is True
     assert tracked_2[0]["dwell_seconds"] > 2.0
     assert crowd_2["geofence_breaches"] == 1
@@ -634,7 +642,7 @@ def test_vision_modes_clahe_thermal_and_mean_luma(tmp_path):
     pipeline = RealVideoCVPipeline(video_path, weights_path=str(tmp_path / "absent.pt"))
     pipeline.detect_pedestrians = lambda img: []
     _, _, crowd, _ = pipeline.process_next_frame({}, {}, vision_mode="low_light_clahe", show_flow_overlay=False)
-    pipeline.cap.release()
+    pipeline.close()
     assert crowd["mean_luma"] < 75.0
     assert crowd["low_light"] is True
     assert crowd["vision_mode"] == "low_light_clahe"
@@ -954,6 +962,8 @@ def test_invalid_and_malformed_inputs():
 
 
 def test_concurrent_websocket_clients():
+    import time
+
     with client.websocket_connect("/ws/v1/missions/M-HYD-2026-01/live") as ws1, \
          client.websocket_connect("/ws/v1/missions/M-HYD-2026-01/live") as ws2, \
          client.websocket_connect("/ws/v1/missions/M-HYD-2026-01/live") as ws3:
@@ -962,6 +972,14 @@ def test_concurrent_websocket_clients():
             assert pkt["mission_id"] == "M-HYD-2026-01"
             assert isinstance(pkt["frame_seq"], int)
             assert "crowd" in pkt
+        assert client.get("/healthz").json()["active_ws_clients"] == 3
+
+    for _ in range(25):
+        if client.get("/healthz").json()["active_ws_clients"] == 0:
+            break
+        time.sleep(0.05)
+    assert client.get("/healthz").json()["active_ws_clients"] == 0
+    assert client.get("/api/v1/system/metrics").json()["active_ws_clients"] == 0
 
 
 def test_healthz_and_system_metrics_observability():
@@ -1184,6 +1202,392 @@ def test_telemetry_preserves_yaw_and_truth_in_ai_labels():
     assert "Face Quality Gate" in qg_pass["status_pill"]
     assert "HSV Torso Re-ID" in qg_pass["active_modality"]
     client.post("/api/v1/demo/reset")
+
+
+def test_security_headers_cache_and_download_dispositions(tmp_path, monkeypatch):
+    import re
+    from backend import app as gateway
+
+    # 1. API observability headers & no-store caching
+    metrics_res = client.get("/api/v1/system/metrics")
+    assert metrics_res.status_code == 200
+    assert metrics_res.headers.get("x-content-type-options") == "nosniff"
+    assert metrics_res.headers.get("x-frame-options") == "DENY"
+    assert metrics_res.headers.get("referrer-policy") == "no-referrer"
+    assert metrics_res.headers.get("cache-control") == "no-store"
+
+    # 2. Hashed frontend /assets/* bundle allows immutable caching
+    idx_res = client.get("/")
+    if idx_res.status_code == 200:
+        m = re.search(r'(?:src|href)=["\'](/assets/[^"\']+)["\']', idx_res.text)
+        if m:
+            asset_res = client.get(m.group(1))
+            assert asset_res.status_code == 200
+            assert "immutable" in asset_res.headers.get("cache-control", "")
+            assert asset_res.headers.get("x-content-type-options") == "nosniff"
+
+    # 3. Strict Content-Disposition, MIME types, and no-store on PDF, Clip, AAR, CAP XML downloads
+    isolated_vault = BSA2023EvidenceVault(storage_dir=str(tmp_path / "hdr_vault"))
+    monkeypatch.setattr(gateway, "vault", isolated_vault)
+    isolated_vault.ingest_frame_bytes(1, b"HEADER_TEST_FRAME_BYTES")
+    seal_res = client.post("/api/v1/evidence/seal/M-HYD-2026-01/EV-HDR-01")
+    assert seal_res.status_code == 200
+
+    pdf_res = client.get("/api/v1/evidence/EV-HDR-01/download_pdf")
+    assert pdf_res.status_code == 200
+    assert pdf_res.headers.get("content-type") == "application/pdf"
+    assert pdf_res.headers.get("content-disposition") == 'attachment; filename="GarudaSense_BSA63_EV-HDR-01.pdf"'
+    assert pdf_res.headers.get("cache-control") == "no-store"
+
+    clip_res = client.get("/api/v1/evidence/EV-HDR-01/download_clip")
+    assert clip_res.status_code == 200
+    assert clip_res.headers.get("content-type") == "application/octet-stream"
+    assert clip_res.headers.get("content-disposition") == 'attachment; filename="GarudaSense_Sealed_EV-HDR-01.bin"'
+    assert clip_res.headers.get("cache-control") == "no-store"
+
+    aar_res = client.get("/api/v1/missions/M-HYD-2026-01/aar.pdf")
+    assert aar_res.status_code == 200
+    assert aar_res.headers.get("content-type") == "application/pdf"
+    assert aar_res.headers.get("content-disposition") == 'attachment; filename="GarudaSense_AAR_M-HYD-2026-01.pdf"'
+    assert aar_res.headers.get("cache-control") == "no-store"
+
+    gateway.hitl_alerts["M-HYD-2026-01"] = [{
+        "alert_id": "ALRT-HDR-01",
+        "mission_id": "M-HYD-2026-01",
+        "target_id": "TRK-HDR",
+        "type": "GEOFENCE_INTRUSION",
+        "title": "Header Verification Alert",
+        "modality": "Geofence",
+        "confidence": 0.9,
+        "status": "OFFICER_CONFIRMED",
+        "timestamp_utc": "2026-11-29T00:00:00+00:00",
+        "location": "Sector-4",
+    }]
+    cap_dispatch = client.post("/api/v1/alerts/ALRT-HDR-01/dispatch_cap")
+    assert cap_dispatch.status_code == 200
+    xml_res = client.get("/api/v1/alerts/ALRT-HDR-01/cap.xml")
+    assert xml_res.status_code == 200
+    assert xml_res.headers.get("content-type") == "application/xml; charset=utf-8"
+    assert xml_res.headers.get("content-disposition") == 'attachment; filename="Dial112_CAPv12_ALRT-HDR-01.xml"'
+    assert xml_res.headers.get("cache-control") == "no-store"
+    client.post("/api/v1/demo/reset")
+
+
+def test_empty_buffer_seal_returns_409(tmp_path, monkeypatch):
+    from backend import app as gateway
+
+    empty_vault = BSA2023EvidenceVault(storage_dir=str(tmp_path / "empty_vault"))
+    monkeypatch.setattr(gateway, "vault", empty_vault)
+    res = client.post("/api/v1/evidence/seal/M-HYD-2026-01/EV-EMPTY-409")
+    assert res.status_code == 409
+    body = res.json()
+    assert body["error"] == "HTTP_409"
+    assert "RAM ring buffer is empty" in body["detail"]
+    assert empty_vault.get_sealed_certificate("EV-EMPTY-409") is None
+
+
+def test_idempotent_cap_v12_dispatch(tmp_path, monkeypatch):
+    from backend import app as gateway
+    from backend.db import GarudaSenseDB
+    import backend.routers.missions as missions_mod
+
+    isolated_db = GarudaSenseDB(db_path=str(tmp_path / "idem_cap.db"))
+    isolated_db.save_mission({"mission_id": "M-HYD-2026-01", "status": "REPLAY"})
+    monkeypatch.setattr(missions_mod, "db", isolated_db)
+
+    gateway.hitl_alerts["M-HYD-2026-01"] = [{
+        "alert_id": "ALRT-IDEM-01",
+        "mission_id": "M-HYD-2026-01",
+        "target_id": "TRK-009",
+        "type": "GEOFENCE_INTRUSION",
+        "title": "Idempotency Zone Intrusion",
+        "modality": "Geofence",
+        "confidence": 0.88,
+        "status": "OFFICER_CONFIRMED",
+        "timestamp_utc": "2026-11-29T00:00:00+00:00",
+        "location": "Sector-4 Barricade",
+    }]
+
+    r1 = client.post("/api/v1/alerts/ALRT-IDEM-01/dispatch_cap")
+    assert r1.status_code == 200
+    d1 = r1.json()
+    logs_after_first = isolated_db.load_hitl_audit_log("M-HYD-2026-01")
+    assert len(logs_after_first) == 1
+
+    # Second identical POST must return exact same CAP dispatch without duplicating audit logs
+    r2 = client.post("/api/v1/alerts/ALRT-IDEM-01/dispatch_cap")
+    assert r2.status_code == 200
+    d2 = r2.json()
+    assert d2["cap_json"]["identifier"] == d1["cap_json"]["identifier"]
+    assert d2["cap_xml"] == d1["cap_xml"]
+    assert d2["assigned_unit"] == d1["assigned_unit"]
+    assert len(isolated_db.load_hitl_audit_log("M-HYD-2026-01")) == 1
+    client.post("/api/v1/demo/reset")
+
+
+def test_strict_input_sanitization_and_nan_rejection():
+    # 1. Whitespace-only strings rejected cleanly with HTTP 422
+    ws_target = client.post(
+        "/api/v1/missions/M-HYD-2026-01/watchlist",
+        data={"target_id": "WL-WS-1", "target_name": "   ", "upper_color": "Red", "lower_color": "Black"},
+    )
+    assert ws_target.status_code == 422
+
+    ws_color = client.post(
+        "/api/v1/missions/M-HYD-2026-01/watchlist",
+        data={"target_id": "WL-WS-2", "target_name": "Valid Name", "upper_color": "   ", "lower_color": "Black"},
+    )
+    assert ws_color.status_code == 422
+
+    ws_id = client.post(
+        "/api/v1/missions/M-HYD-2026-01/watchlist",
+        data={"target_id": "   ", "target_name": "Valid Name", "upper_color": "Red", "lower_color": "Black"},
+    )
+    assert ws_id.status_code == 422
+
+    # 2. Leading/trailing whitespace is cleanly trimmed on watchlist entries & IDs
+    trimmed = client.post(
+        "/api/v1/missions/%20M-HYD-2026-01%20/watchlist",
+        data={"target_id": " WL-TRIM-01 ", "target_name": "  Trimmed Target  ", "upper_color": " Navy Blue ", "lower_color": " Black Denim "},
+    )
+    assert trimmed.status_code == 200
+    t_rec = trimmed.json()["target"]
+    assert t_rec["target_id"] == "WL-TRIM-01"
+    assert t_rec["target_name"] == "Trimmed Target"
+    assert t_rec["upper_color"] == "Navy Blue"
+    assert t_rec["lower_color"] == "Black Denim"
+
+    # 3. Non-finite floats (NaN / Infinity) & out-of-range telemetry rejected with 422
+    nan_payload = b'{"mission_id":"M-HYD-2026-01","frame_seq":1,"lat":NaN,"lon":78.4,"alt_m":50.0,"pitch_deg":-30.0,"yaw_deg":90.0}'
+    r_nan = client.post("/api/v1/telemetry", content=nan_payload, headers={"Content-Type": "application/json"})
+    assert r_nan.status_code == 422
+
+    inf_payload = b'{"mission_id":"M-HYD-2026-01","frame_seq":1,"lat":17.4,"lon":78.4,"alt_m":50.0,"pitch_deg":-30.0,"yaw_deg":Infinity}'
+    r_inf = client.post("/api/v1/telemetry", content=inf_payload, headers={"Content-Type": "application/json"})
+    assert r_inf.status_code == 422
+
+    bad_alt = client.post("/api/v1/telemetry", json={
+        "mission_id": "M-HYD-2026-01", "frame_seq": 1, "lat": 17.4, "lon": 78.4, "alt_m": 5001.0, "pitch_deg": -30.0, "yaw_deg": 0.0,
+    })
+    assert bad_alt.status_code == 422
+
+    ws_mission = client.post("/api/v1/telemetry", json={
+        "mission_id": "   ", "frame_seq": 1, "lat": 17.4, "lon": 78.4, "alt_m": 50.0, "pitch_deg": -30.0, "yaw_deg": 0.0,
+    })
+    assert ws_mission.status_code == 422
+    client.post("/api/v1/demo/reset")
+
+
+def test_cap_v12_xml_escaping_and_forensic_pdf_layout(tmp_path, monkeypatch):
+    import base64
+    import re
+    import xml.etree.ElementTree as ET
+    import zlib
+    from backend import app as gateway
+    from backend.db import GarudaSenseDB
+    from backend.pdf_generator import generate_mission_aar_pdf
+    from backend.routers import missions as missions_mod
+
+    def _extract_pdf_stream_text(raw_pdf: bytes) -> str:
+        chunks = []
+        for match in re.finditer(rb"stream\r?\n(.*?)endstream", raw_pdf, flags=re.S):
+            stream = match.group(1).strip()
+            candidates = [stream]
+            if stream.endswith(b"~>"):
+                try:
+                    candidates.insert(0, base64.a85decode(stream[:-2], adobe=False))
+                except ValueError:
+                    pass
+            decoded = None
+            for cand in candidates:
+                try:
+                    decoded = zlib.decompress(cand).decode("latin1", errors="ignore")
+                    break
+                except zlib.error:
+                    continue
+            chunks.append(decoded if decoded is not None else stream.decode("latin1", errors="ignore"))
+        return "\n".join(chunks)
+
+    # 1. CAP v1.2 XML escaping & namespace validation with special characters (<, >, &, ", control char)
+    client.post("/api/v1/demo/reset")
+    mission_id = "M-HYD-2026-01"
+    alert_id = "ALRT-XML-SPECIAL-01"
+    isolated_db = GarudaSenseDB(db_path=str(tmp_path / "xml_pdf.db"))
+    isolated_db.save_mission({"mission_id": mission_id, "status": "REPLAY"})
+    monkeypatch.setattr(missions_mod, "db", isolated_db)
+
+    gateway.hitl_alerts[mission_id] = [{
+        "alert_id": alert_id,
+        "mission_id": mission_id,
+        "target_id": "TRK-XML",
+        "type": "RED_CRUSH_WARNING",
+        "title": 'Crowd Surge <Gate & North> "VIP" Zone',
+        "modality": "Crowd Density & Flow",
+        "confidence": 0.92,
+        "status": "OFFICER_CONFIRMED",
+        "officer_notes": "Dispatch EMS & Police <Sector-1> \"Urgent\"\x07",
+        "timestamp_utc": "2026-11-29T12:00:00+00:00",
+        "location": "Tank Bund <East> & Necklace Rd",
+    }]
+
+    dispatch_res = client.post(f"/api/v1/alerts/{alert_id}/dispatch_cap")
+    assert dispatch_res.status_code == 200
+    xml_res = client.get(f"/api/v1/alerts/{alert_id}/cap.xml")
+    assert xml_res.status_code == 200
+    assert "application/xml" in xml_res.headers["content-type"]
+
+    cap_ns = "urn:oasis:names:tc:emergency:cap:1.2"
+    ns = {"cap": cap_ns}
+    root = ET.fromstring(xml_res.text)
+    assert root.tag == f"{{{cap_ns}}}alert"
+    for req_tag in ("identifier", "sender", "sent", "status", "msgType", "scope"):
+        el = root.find(f"cap:{req_tag}", ns)
+        assert el is not None and el.text
+    info = root.find("cap:info", ns)
+    assert info is not None
+    for info_tag in ("category", "event", "urgency", "severity", "certainty", "senderName", "headline", "description"):
+        el = info.find(f"cap:{info_tag}", ns)
+        assert el is not None and el.text
+    assert '<Gate & North>' in info.find("cap:event", ns).text
+    assert 'Dispatch EMS & Police <Sector-1> "Urgent"' in info.find("cap:description", ns).text
+    area = info.find("cap:area", ns)
+    assert area is not None
+    assert "Tank Bund <East> & Necklace Rd" == area.find("cap:areaDesc", ns).text
+    assert area.find("cap:circle", ns).text and area.find("cap:polygon", ns).text
+
+    # 2. BSA-63 PDF validation: %PDF-, >1500 bytes, split 32-char hash halves & Page 1 of 1 footer
+    digest_bundle = "0123456789abcdef0123456789abcdef" + "fedcba9876543210fedcba9876543210"
+    digest_merkle = "abcdef0123456789abcdef0123456789" + "9876543210fedcba9876543210fedcba"
+    cert = {
+        "evidence_id": "EV-FORENSIC-WRAP-01",
+        "mission_id": mission_id,
+        "device_identifier": "UAV-HYD-DFR-01",
+        "frame_range": [1, 120],
+        "total_frames_sealed": 120,
+        "buffer_duration_seconds": 8.0,
+        "raw_file_sha256": digest_bundle,
+        "raw_file_size_bytes": 65536,
+        "merkle_root_sha256": digest_merkle,
+        "chained_ledger_sha256": "c" * 64,
+        "previous_ledger_sha256": "0" * 64,
+        "sealed_utc": "2026-11-29T12:00:00+00:00",
+        "requested_by": "TGICCC Inspector",
+        "first_ingested_utc": "2026-11-29T11:59:52+00:00",
+        "last_ingested_utc": "2026-11-29T12:00:00+00:00",
+        "custodian_notes": "Verification <A & B> long_token_" + ("x" * 90),
+    }
+    bsa_pdf_path = tmp_path / "bsa63_wrapped.pdf"
+    generate_bsa63_pdf(cert, bsa_pdf_path)
+    bsa_bytes = bsa_pdf_path.read_bytes()
+    assert bsa_bytes.startswith(b"%PDF-")
+    assert len(bsa_bytes) > 1500
+    bsa_streams = _extract_pdf_stream_text(bsa_bytes)
+    assert "TGICCC / GarudaSense" in bsa_streams
+    assert "Page 1 of 1" in bsa_streams
+    assert "0123456789abcdef0123456789abcdef" in bsa_streams
+    assert "fedcba9876543210fedcba9876543210" in bsa_streams
+
+    # 3. Mission AAR PDF (endpoint + multi-page layout test): %PDF-, >1500 bytes, Page X of Y
+    aar_res = client.get(f"/api/v1/missions/{mission_id}/aar.pdf")
+    assert aar_res.status_code == 200
+    assert aar_res.content.startswith(b"%PDF-")
+    assert len(aar_res.content) > 1500
+
+    multi_events = [
+        {
+            "timestamp": f"2026-11-29T12:00:{i:02d}+00:00",
+            "type_id": f"CAP_DISPATCH / ALRT-MULTI-{i:03d}",
+            "summary": f"Confirmed surge alert #{i} <Sector & Zone> longhash_{digest_bundle}",
+        }
+        for i in range(36)
+    ]
+    aar_multi_path = tmp_path / "aar_multipage.pdf"
+    generate_mission_aar_pdf(
+        {
+            "mission_id": mission_id,
+            "purpose_code": "TGICCC-SMART-SAFETY-2026",
+            "started_utc": "2026-11-29T11:00:00+00:00",
+            "exported_utc": "2026-11-29T12:30:00+00:00",
+            "events": multi_events,
+            "sealed_evidence": [{"evidence_id": "EV-MULTI-01", "total_frames_sealed": 120, "merkle_root_sha256": digest_merkle}],
+        },
+        aar_multi_path,
+    )
+    aar_multi_bytes = aar_multi_path.read_bytes()
+    assert aar_multi_bytes.startswith(b"%PDF-")
+    assert len(aar_multi_bytes) > 1500
+    aar_streams = _extract_pdf_stream_text(aar_multi_bytes)
+    assert "TGICCC / GarudaSense" in aar_streams
+    page_match = re.search(r"Page 1 of (\d+)", aar_streams)
+    assert page_match is not None
+    total_pages = int(page_match.group(1))
+    assert total_pages >= 2
+    for page_num in range(1, total_pages + 1):
+        assert f"Page {page_num} of {total_pages}" in aar_streams
+    assert "abcdef0123456789abcdef0123456789" in aar_streams
+    assert "9876543210fedcba9876543210fedcba" in aar_streams
+    client.post("/api/v1/demo/reset")
+
+
+def test_lifespan_shutdown_sqlite_wal_and_upload_cleanup(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from backend import app as gateway
+    from backend.db import GarudaSenseDB
+    import backend.routers.media as media_mod
+
+    # 1. SQLite WAL mode, synchronous=NORMAL, foreign_keys=ON, busy_timeout=10000 & concurrent access
+    concurrent_db = GarudaSenseDB(db_path=str(tmp_path / "wal_concurrency.db"))
+    concurrent_db.save_mission({"mission_id": "M-WAL-01", "status": "ACTIVE"})
+    with concurrent_db._connect() as conn:
+        assert str(conn.execute("PRAGMA journal_mode;").fetchone()[0]).lower() == "wal"
+        assert int(conn.execute("PRAGMA synchronous;").fetchone()[0]) == 1  # NORMAL
+        assert int(conn.execute("PRAGMA foreign_keys;").fetchone()[0]) == 1
+        assert int(conn.execute("PRAGMA busy_timeout;").fetchone()[0]) == 10000
+
+    def _worker_rw(idx: int):
+        concurrent_db.save_alert("M-WAL-01", {
+            "alert_id": f"ALRT-CONC-{idx:03d}",
+            "mission_id": "M-WAL-01",
+            "status": "PENDING_CONFIRMATION",
+        })
+        return len(concurrent_db.load_hitl_alerts().get("M-WAL-01", []))
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        counts = list(pool.map(_worker_rw, range(24)))
+    assert max(counts) == 24
+
+    # /healthz runs SELECT 1 against garudasense.db
+    hz = client.get("/healthz")
+    assert hz.status_code == 200
+    assert hz.json()["db_status"] == "ok"
+
+    # 2. Background VideoCapture reader daemon + clean FastAPI lifespan shutdown & restart
+    with TestClient(gateway.app) as scoped_client:
+        assert scoped_client.get("/api/v1/telemetry/latest").status_code == 200
+        assert gateway.cv_pipeline._reader_thread is not None
+        assert gateway.cv_pipeline._reader_thread.daemon is True
+    assert gateway.cv_pipeline.cap is None
+    assert gateway.cv_pipeline._reader_thread is None
+    assert gateway.stream_state["is_running"] is False
+
+    # Re-open via reset and verify upload rolling cap + clean Reset Demo purge
+    tmp_uploads = tmp_path / "uploads"
+    tmp_uploads.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(media_mod, "UPLOADS_DIR", str(tmp_uploads))
+    for i in range(media_mod.MAX_UPLOADED_VIDEOS + 3):
+        f = tmp_uploads / f"upload_{i:02d}.mp4"
+        f.write_bytes(b"\x00\x00\x00\x18ftypmp42")
+        os.utime(f, (1000 + i, 1000 + i))
+
+    pruned = media_mod.cleanup_uploads_dir(clear_all=False, keep_filenames={f"upload_{media_mod.MAX_UPLOADED_VIDEOS + 2:02d}.mp4"})
+    assert pruned == 3
+    assert len(list(tmp_uploads.iterdir())) == media_mod.MAX_UPLOADED_VIDEOS
+
+    reset_res = client.post("/api/v1/demo/reset")
+    assert reset_res.status_code == 200
+    assert reset_res.json()["purged_uploads"] == media_mod.MAX_UPLOADED_VIDEOS
+    assert list(tmp_uploads.iterdir()) == []
+    assert gateway.cv_pipeline.cap is not None and gateway.cv_pipeline.cap.isOpened()
 
 
 

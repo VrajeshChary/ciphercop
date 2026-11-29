@@ -118,9 +118,9 @@ def build_deck() -> None:
     _add_text(s1, 0.65, 3.25, 11.8, 0.45, "Team Hacksmiths United  |  Built for Hyderabad City Police & Telangana Integrated Command & Control Centre", size=14, color=MUTED)
 
     kpis = [
-        ("17.92 FPS", "CPU Throughput w/ Optical Flow (uav0000086)", CYAN),
-        ("< 6 kB/s", "4G Low-BW Mode (4.16–6.00 kB/s, -99.5%)", TEAL),
-        ("51 / 51", "Pytest + 10/10 Full-Stack + 4/4 Video Replays", AMBER),
+        ("5 scenes", "Labeled VisDrone CPU evaluation", CYAN),
+        ("11–13 kB/s", "Telemetry-only WebSocket payload, rounded", TEAL),
+        ("53 / 53", "Pytest + 10/10 Full-Stack + 4/4 Video Replays", AMBER),
         ("100% Offline", "Zero External APIs · BSA-2023 Sec 63(4) Ready", CRIMSON),
     ]
     for i, (val, lbl, col) in enumerate(kpis):
@@ -140,8 +140,8 @@ def build_deck() -> None:
             ("Unverified Telemetry", "GPS spoofing or telemetry jumps (>45 m/s) can corrupt command maps without kinematic validation."),
         ]),
         ("4G Congestion & Court Risk", CYAN, [
-            ("1.3 MB/s Video Bottleneck", "Full HD aerial streams collapse on congested 4G event networks; TGICCC needs <10 kB/s telemetry survival."),
-            ("Inadmissible Clips", "Unsealed MP4s without SHA-256 Merkle roots and BSA-2023 Sec 63(4) certificates fail judicial scrutiny."),
+            ("Video Bandwidth", "The replay sends JPEG frames and telemetry. Operators can switch to telemetry only on constrained links."),
+            ("Evidence Integrity", "A sealed SHA-256 digest lets reviewers check whether an uploaded file matches the stored bundle."),
         ]),
     ]
     for idx, (title, col, bullets) in enumerate(cards2):
@@ -183,7 +183,7 @@ def build_deck() -> None:
     _add_header(s5, "04 · Tactical Physics & Resilience", "Predictive Crowd-Crush ETA, Geofence Dwell & GPS Spoof Guard", 5)
     cards5 = [
         ("Farneback Crowd Fluid Dynamics", CYAN, [
-            ("3rd-Frame Flow Caching", "Computes dense optical-flow vectors on 320×180 luma every 3rd frame to keep CPU >=14 FPS."),
+            ("3rd-Frame Flow Caching", "Computes dense optical-flow vectors on 320×180 luma every 3rd frame."),
             ("Predictive Crush ETA", "Tracks d(density)/dt over a 30-frame window to forecast time-to-critical-threshold (4.0 p/m²)."),
             ("10s Alert Deduplication", "Merges repeated crowd/geofence triggers within 10s to eliminate operator alert fatigue."),
         ]),
@@ -201,13 +201,13 @@ def build_deck() -> None:
 
     # SLIDE 6: FPS & Bandwidth Benchmarks (2 Embedded Charts)
     s6 = prs.slides.add_slide(blank)
-    _add_header(s6, "05 · Measured Performance", "CPU Throughput & 4G Low-Bandwidth Survival (>99% Reduction)", 6)
+    _add_header(s6, "05 · Measured Performance", "CPU Throughput and Telemetry Payload", 6)
     s6.shapes.add_picture(str(CHARTS / "chart_fps_comparison.png"), Inches(0.50), Inches(1.35), width=Inches(6.05))
     s6.shapes.add_picture(str(CHARTS / "chart_bandwidth_savings.png"), Inches(6.78), Inches(1.35), width=Inches(6.05))
     _add_rect(s6, 0.50, 5.30, 12.33, 1.55, fill_color=CARD, border_color=TEAL)
     _add_bullets(s6, 0.70, 5.42, 11.9, 1.35, [
-        ("Real-Time CPU Speed", "17.92 FPS (uav0000086) and 14.71 FPS (uav0000339) with optical-flow crowd overlay enabled — 4.5× faster than CSRNet (3.92 FPS)."),
-        ("4G Congestion Mode (L)", "Drops payload from 1,164–1,344 kB/s to 4.16–6.00 kB/s (telemetry + GIS GeoJSON only), surviving severe cellular congestion."),
+        ("CPU Replay Throughput", "Paired labeled benchmark includes frame decode, detection, crowd analysis, masking and drawing."),
+        ("Telemetry-Only Mode (L)", "Latest recorded replay payloads across four bundled clips were 11.29–12.85 kB/s."),
     ], size=12, accent=TEAL)
 
     # SLIDE 7: VisDrone Accuracy & Error Analysis (Embedded Chart)
@@ -217,9 +217,9 @@ def build_deck() -> None:
     _add_rect(s7, 8.05, 1.38, 4.78, 5.42, fill_color=CARD, border_color=AMBER)
     _add_text(s7, 8.22, 1.56, 4.45, 0.38, "Ablation & Failure-Mode Takeaways", size=15, bold=True, color=AMBER)
     _add_bullets(s7, 8.20, 2.08, 4.48, 4.55, [
-        ("Court (uav0000086)", "83.73% Precision, 79.53% Recall; 63.48% crops gated out of FRT."),
-        ("Crossings (339 & 137)", "67.43%/58.84% and 65.81%/79.11%; main FPs are cyclists & 2-wheelers."),
-        ("Sub-12px (uav0000305)", "15.75% Precision at extreme altitude — honest GSD limit enforced by Quality Gate."),
+        ("Court and Original Road", "Regression scenes preserve accountability for previously matched people."),
+        ("Third and Fourth Crossings", "Crowded intersections expose duplicate boxes and low precision on distant people."),
+        ("Reserved Night Crossing", "Selected before tuning to measure transfer to a separate low-light scene."),
         ("Reproducible", "Verified via scripts/run_ablation.py (150 frames/clip) & benchmarks/compare_visdrone.py."),
     ], size=12, accent=AMBER)
 
@@ -259,7 +259,7 @@ def build_deck() -> None:
     _add_rect(s9, 6.78, 1.40, 6.0, 5.4, fill_color=CARD, border_color=TEAL)
     _add_text(s9, 6.98, 1.60, 5.6, 0.4, "Automated Verification Summary", size=16, bold=True, color=TEAL)
     _add_bullets(s9, 6.95, 2.15, 5.65, 4.4, [
-        ("51 / 51 Pytest Suite", "Covers CV pipeline, Quality Gate, SQLite vault, CAP v1.2, spoof guard, AppSec, & RTSP 503."),
+        ("53 / 53 Pytest Suite", "Covers CV pipeline, Quality Gate, SQLite vault, CAP v1.2, spoof guard, AppSec, & RTSP 503."),
         ("10 / 10 Full-Stack Audit", "Verifies JWT auth, telemetry projection, sealing, PDF export, & byte-level tamper rejection."),
         ("4 / 4 Real Video Replays", "All bundled MP4 & VisDrone AVI clips verified end-to-end over live WebSocket."),
         ("6 / 6 Pre-Flight Ready", "scripts/preflight_tgiccc.py validates offline assets & HTTP 200 health in <9s."),
@@ -270,9 +270,9 @@ def build_deck() -> None:
     _add_header(s10, "09 · CipherCop 2026 Adoption Path", "From TGICCC Prototype to National Police Adoption", 10)
     stages = [
         ("1 · EVALUATION", "ISB & IIIT-H Scaling", CYAN, [
-            ("Zero Cloud GPU", "17.92 FPS CPU (uav0000086) = ₹0 cloud inference opex/hr."),
-            ("<6 kB/s Low-BW", ">99% backhaul reduction; 100 drones in <5 Mbps."),
-            ("Honest Benchmarks", "51/51 pytest, 4/4 video replays, 4-scene VisDrone."),
+            ("Local CPU Inference", "Runs on the gateway without a cloud inference service."),
+            ("Telemetry-Only Mode", "11.29–12.85 kB/s in the recorded four-clip replay."),
+            ("Measured Benchmarks", "53 pytest, four video replays, and five labeled VisDrone scenes."),
         ]),
         ("2 · FIELD TESTING", "TGICCC / CDTI (30 Days)", TEAL, [
             ("RTSP & Spoof Guard", "3s RTSP fallback + >45 m/s GPS_ANOMALY_HOLD."),

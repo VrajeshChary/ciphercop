@@ -1,0 +1,93 @@
+--- a/backend/edge_pipeline.py
++++ b/backend/edge_pipeline.py
+@@ -14,7 +14,7 @@
+ from functools import lru_cache
+ from pathlib import Path
+ from backend.aerial_support import AerialSupport
+-from backend.aerial_detector import AerialPersonDetector, box_iou
++from backend.aerial_detector import AerialPersonDetector
+ from typing import Tuple, Dict, List, Optional, Any, Union
+ 
+ @dataclass
+@@ -702,23 +702,6 @@
+                                 "norm_center": ((x1 + x2) / (2.0 * w), y2 / float(h)),
+                                 "crop": crop
+                             })
+-                if motion_active:
+-                    # Box calibration and motion alignment can reintroduce
+-                    # duplicate boxes after the detector's own suppression.
+-                    people = sorted((d for d in detections if d["cls_id"] == 0 and d["h"] >= 40),
+-                                    key=lambda d: -d["conf"])
+-                    if len(people) > 1:
+-                        boxes = np.asarray([d["bbox"] for d in people], dtype=np.float32)
+-                        spans = boxes[:, 2:] - boxes[:, :2]
+-                        centers = boxes[:, 2:] + boxes[:, :2]
+-                        close = (np.abs(centers[:, None] - centers) <= .4 * np.minimum(spans[:, None], spans)).all(axis=2)
+-                        duplicates = np.triu(close & (box_iou(boxes, boxes) > .6), k=1)
+-                        suppressed = np.zeros(len(people), dtype=bool)
+-                        for i in range(len(people)):
+-                            if not suppressed[i]:
+-                                suppressed |= duplicates[i]
+-                        removed = {id(d) for d, drop in zip(people, suppressed) if drop}
+-                        detections = [d for d in detections if id(d) not in removed]
+                 return detections
+             except Exception as e:
+                 raise RuntimeError("YOLO inference failed") from e
+@@ -1005,11 +988,7 @@
+                 disp_w = max(1, int(round(w * disp_scale)))
+                 disp_h = max(1, int(round(h * disp_scale)))
+                 sx, sy = disp_w / float(w), disp_h / float(h)
+-                # A half-size pyramid suppresses aliasing before the final
+-                # display resize. Detection and crowd metrics use the source.
+-                display_source = cv2.pyrDown(frame) if disp_scale <= 1 / 3 else frame
+-                interpolation = cv2.INTER_LINEAR if display_source is not frame else cv2.INTER_AREA
+-                disp_base = cv2.resize(display_source, (disp_w, disp_h), interpolation=interpolation)
++                disp_base = cv2.resize(frame, (disp_w, disp_h), interpolation=cv2.INTER_AREA)
+                 disp_blur = [
+                     (int(bx1 * sx), int(by1 * sy), int(bx2 * sx), int(by2 * sy), flag)
+                     for bx1, by1, bx2, by2, flag in blur_boxes
+--- a/backend/aerial_detector.py
++++ b/backend/aerial_detector.py
+@@ -26,20 +26,16 @@
+     split = len(people) * len(offsets)
+     local = displacement[:split].reshape(-1, len(offsets), 2)
+     mask = valid[:split].reshape(-1, len(offsets))
+-    local[~mask] = np.inf
++    local[~mask] = np.nan
+     motion = np.zeros((len(people), 2), np.float32)
+-    samples = mask.sum(axis=1)
+-    usable = samples > 0
+-    ordered = np.sort(local[usable], axis=1)
+-    count = samples[usable]
+-    indices = np.arange(len(count))
+-    motion[usable] = (ordered[indices, (count - 1) // 2] + ordered[indices, count // 2]) * .5
++    usable = mask.any(axis=1)
++    motion[usable] = np.nanmedian(local[usable], axis=1)
+     if not measure_camera:
+         return motion, None
+     background = displacement[split:][valid[split:]]
+     camera = np.median(background, axis=0) if len(background) else np.zeros(2)
+     errors = np.where(mask, error[:split].reshape(mask.shape), 0)
+-    reliable = usable & (errors.sum(axis=1) < 45 * samples)
++    reliable = usable & (errors.sum(axis=1) < 45 * mask.sum(axis=1))
+     relative = np.linalg.norm(motion - camera, axis=1)
+     return motion, np.clip((relative - 2) / 5, 0, 1) * reliable
+ 
+@@ -180,15 +176,14 @@
+         return np.concatenate((people, self.cars))
+ 
+     def detect(self, frame):
+-        flow_scale = min(.5, 960.0 / max(frame.shape[:2]))
++        self.flow_scale = min(0.5, 960.0 / max(frame.shape[:2]))
+         gray = cv2.cvtColor(
+-            cv2.resize(frame, None, fx=flow_scale, fy=flow_scale, interpolation=cv2.INTER_AREA),
++            cv2.resize(frame, None, fx=self.flow_scale, fy=self.flow_scale, interpolation=cv2.INTER_AREA),
+             cv2.COLOR_BGR2GRAY,
+         )
+         thumbnail = cv2.resize(gray, (32, 18), interpolation=cv2.INTER_AREA)
+         if self.gray is not None and (self.gray.shape != gray.shape or cv2.absdiff(self.thumbnail, thumbnail).mean() > 35):
+             self.reset()
+-        self.flow_scale = flow_scale
+         self.thumbnail = thumbnail
+         if self.frames_since_detection in (1, 2) and len(self.previous) + len(self.cars):
+             self.frames_since_detection += 1

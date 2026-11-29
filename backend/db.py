@@ -20,10 +20,12 @@ class GarudaSenseDB:
         self._init_schema()
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path, timeout=30.0, isolation_level=None)
+        conn = sqlite3.connect(self.db_path, timeout=10.0, isolation_level=None)
         conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA busy_timeout=10000;")
         conn.execute("PRAGMA foreign_keys=ON;")
-        conn.execute("PRAGMA busy_timeout=30000;")
+        conn.execute("PRAGMA journal_mode=WAL;")
+        conn.execute("PRAGMA synchronous=NORMAL;")
         return conn
 
     @contextmanager
@@ -74,11 +76,6 @@ class GarudaSenseDB:
             }
 
     def _init_schema(self) -> None:
-        # PRAGMA journal_mode=WAL cannot be changed inside a transaction.
-        with self._connection() as conn:
-            conn.execute("PRAGMA journal_mode=WAL;")
-            conn.execute("PRAGMA synchronous=NORMAL;")
-
         with self._connection(write=True) as conn:
             conn.execute(
                 """

@@ -7,8 +7,11 @@ services:
     ports:
       - "8000:8000"
     environment:
+      - PORT=8000
       - GARUDASENSE_EVIDENCE_DIR=/data/evidence_storage
       - GARUDASENSE_DB_PATH=/data/garudasense.db
+      - GARUDASENSE_JWT_SECRET=${GARUDASENSE_JWT_SECRET:-}
+      - GARUDASENSE_REQUIRE_AUTH=${GARUDASENSE_REQUIRE_AUTH:-1}
     volumes:
       - garudasense_data:/data
     restart: unless-stopped

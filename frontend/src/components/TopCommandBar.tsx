@@ -37,7 +37,9 @@ interface Props {
   pendingAlertsCount: number;
   onSourceChanged?: () => void;
   onResetDemo?: () => void;
-  onNotify?: (type: 'success' | 'error', message: string) => void;
+  onNotify?: (type: 'success' | 'warning' | 'error', message: string) => void;
+  onGeofenceChange?: (enabled: boolean) => void;
+  onVisionModeChange?: (mode: 'rgb' | 'low_light_clahe' | 'thermal_lut') => void;
   lowLight?: boolean;
   gpsAnomaly?: boolean;
 }
@@ -58,6 +60,8 @@ export const TopCommandBar: React.FC<Props> = ({
   onSourceChanged,
   onResetDemo,
   onNotify,
+  onGeofenceChange,
+  onVisionModeChange,
   lowLight,
   gpsAnomaly
 }) => {
@@ -65,6 +69,7 @@ export const TopCommandBar: React.FC<Props> = ({
   const [activeSource, setActiveSource] = useState<string>('');
   const [sourceError, setSourceError] = useState('');
   const [isUploading, setIsUploading] = useState(false);
+  const [isSwitchingSource, setIsSwitchingSource] = useState(false);
   const [geofenceEnabled, setGeofenceEnabled] = useState(false);
   const [flowOverlayEnabled, setFlowOverlayEnabled] = useState(true);
   const [visionMode, setVisionMode] = useState<'rgb' | 'low_light_clahe' | 'thermal_lut'>('rgb');
@@ -88,6 +93,7 @@ export const TopCommandBar: React.FC<Props> = ({
   const handleVisionModeChange = useCallback(async (mode: 'rgb' | 'low_light_clahe' | 'thermal_lut') => {
     const prev = visionMode;
     setVisionMode(mode);
+    onVisionModeChange?.(mode);
     try {
       const fd = new FormData();
       fd.append('vision_mode', mode);
@@ -97,9 +103,10 @@ export const TopCommandBar: React.FC<Props> = ({
       }
     } catch (err: unknown) {
       setVisionMode(prev);
+      onVisionModeChange?.(prev);
       onNotify?.('error', errorMessage(err, 'Could not change vision mode'));
     }
-  }, [visionMode, onNotify]);
+  }, [visionMode, onNotify, onVisionModeChange]);
 
   const handleToggleGeofence = useCallback(async () => {
     try {
@@ -108,53 +115,86 @@ export const TopCommandBar: React.FC<Props> = ({
         throw new Error(await extractApiError(res, 'Could not toggle geofence'));
       }
       const data = await res.json();
-      setGeofenceEnabled(Boolean(data.geofence_enabled));
+      const enabled = Boolean(data.geofence_enabled);
+      setGeofenceEnabled(enabled);
+      onGeofenceChange?.(enabled);
     } catch (err: unknown) {
       onNotify?.('error', errorMessage(err, 'Could not toggle geofence'));
     }
-  }, [onNotify]);
+  }, [onNotify, onGeofenceChange]);
 
   // Fetch media sources
   const fetchSources = useCallback(async () => {
     try {
       const res = await fetch('/api/v1/media/sources');
-      if (res.ok) {
-        const data = await res.json();
-        setSources(data);
-        const active = data.find((s: MediaSource) => s.is_active);
-        if (active) setActiveSource(active.filename);
+      if (!res.ok) {
+        throw new Error(await extractApiError(null, res, 'Could not refresh media sources'));
       }
-    } catch {
-      // ignore
+      const data = await res.json();
+      setSources(data);
+      const active = data.find((s: MediaSource) => s.is_active);
+      if (active) setActiveSource(active.filename);
+    } catch (err: unknown) {
+      const msg = errorMessage(err, 'Could not refresh media sources');
+      console.warn('[TopCommandBar:fetchSources]', msg);
+      setSourceError('Sources unavailable');
     }
   }, []);
 
   useEffect(() => {
     let active = true;
     fetch('/api/v1/media/sources')
-      .then((res) => (res.ok ? res.json() : null))
+      .then(async (res) => {
+        if (!res.ok) {
+          throw new Error(await extractApiError(null, res, 'Could not load media sources'));
+        }
+        return res.json();
+      })
       .then((data) => {
         if (!active || !Array.isArray(data)) return;
         setSources(data);
         const current = data.find((s: MediaSource) => s.is_active);
         if (current) setActiveSource(current.filename);
       })
-      .catch(() => {
-        // ignore
+      .catch((err: unknown) => {
+        if (!active) return;
+        const msg = errorMessage(err, 'Could not load media sources');
+        console.warn('[TopCommandBar:initSources]', msg);
+        setSourceError('Sources unavailable');
+        onNotify?.('warning', msg);
       });
     return () => {
       active = false;
     };
-  }, []);
+  }, [onNotify]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (showMetricsModal || showShortcutLegend) {
+          e.preventDefault();
+          setShowMetricsModal(false);
+          setShowShortcutLegend(false);
+        }
+        return;
+      }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return;
+      if (
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        target?.isContentEditable ||
+        Boolean(target?.closest?.('[contenteditable="true"]'))
+      ) {
+        return;
+      }
       const key = e.key.toLowerCase();
-      if (key === 'f') {
+      if (key === '?' || (e.shiftKey && e.key === '/')) {
+        e.preventDefault();
+        setShowShortcutLegend((prev) => !prev);
+      } else if (key === 'f') {
         handleToggleFlowOverlay();
       } else if (key === 'g') {
         handleToggleGeofence();
@@ -167,6 +207,7 @@ export const TopCommandBar: React.FC<Props> = ({
       } else if (key === 'r') {
         if (!isResetting) {
           setGeofenceEnabled(false);
+          onGeofenceChange?.(false);
           onResetDemo?.();
         }
       } else if (key === 'm') {
@@ -175,10 +216,23 @@ export const TopCommandBar: React.FC<Props> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [visionMode, isResetting, onToggleLowBw, onResetDemo, handleToggleFlowOverlay, handleToggleGeofence, handleVisionModeChange]);
+  }, [
+    visionMode,
+    isResetting,
+    showMetricsModal,
+    showShortcutLegend,
+    onToggleLowBw,
+    onResetDemo,
+    onGeofenceChange,
+    handleToggleFlowOverlay,
+    handleToggleGeofence,
+    handleVisionModeChange
+  ]);
 
   const handleSelectLiveSource = async (liveTarget: string) => {
+    if (isSwitchingSource) return;
     setSourceError('');
+    setIsSwitchingSource(true);
     try {
       const fd = new FormData();
       fd.append('source', liveTarget);
@@ -186,9 +240,8 @@ export const TopCommandBar: React.FC<Props> = ({
         method: 'POST',
         body: fd
       });
-      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        const msg = typeof data.detail === 'string' ? data.detail : `Live source '${liveTarget}' unavailable; reverted to recorded clip.`;
+        const msg = await extractApiError(null, res, `Live source '${liveTarget}' unavailable; reverted to recorded clip.`);
         setSourceError('Live cam unavailable');
         onNotify?.('error', msg);
         await fetchSources();
@@ -197,15 +250,18 @@ export const TopCommandBar: React.FC<Props> = ({
       setActiveSource(liveTarget);
       onNotify?.('success', `Live stream active: ${liveTarget}`);
       onSourceChanged?.();
-    } catch {
-      const msg = `Live source '${liveTarget}' unreachable; reverted to recorded clip.`;
+    } catch (err: unknown) {
+      const msg = errorMessage(err, `Live source '${liveTarget}' unreachable; reverted to recorded clip.`);
       setSourceError('Live cam unavailable');
       onNotify?.('error', msg);
       await fetchSources();
+    } finally {
+      setIsSwitchingSource(false);
     }
   };
 
   const handleSelectSource = async (filename: string) => {
+    if (isSwitchingSource) return;
     if (filename === '__LIVE_WEBCAM__') {
       await handleSelectLiveSource('webcam:0');
       return;
@@ -217,6 +273,7 @@ export const TopCommandBar: React.FC<Props> = ({
       return;
     }
     setSourceError('');
+    setIsSwitchingSource(true);
     try {
       const fd = new FormData();
       fd.append('filename', filename);
@@ -233,12 +290,14 @@ export const TopCommandBar: React.FC<Props> = ({
       const msg = errorMessage(err, 'Could not select this video.');
       setSourceError('Source unavailable');
       onNotify?.('error', msg);
+    } finally {
+      setIsSwitchingSource(false);
     }
   };
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file) return;
+    if (!file || isUploading) return;
     setSourceError('');
     setIsUploading(true);
     try {
@@ -249,12 +308,18 @@ export const TopCommandBar: React.FC<Props> = ({
         body: fd
       });
       if (res.ok) {
-        const data = await res.json().catch(() => ({}));
+        let uploadedName = file.name;
+        try {
+          const data = await res.json();
+          if (data?.filename) uploadedName = String(data.filename);
+        } catch (parseErr: unknown) {
+          console.warn('[TopCommandBar:uploadParse]', parseErr);
+        }
         await fetchSources();
         onSourceChanged?.();
-        onNotify?.('success', `Uploaded ${data.filename || file.name}`);
+        onNotify?.('success', `Uploaded ${uploadedName}`);
       } else {
-        throw new Error(await extractApiError(res, 'Video upload failed.'));
+        throw new Error(await extractApiError(null, res, 'Video upload failed.'));
       }
     } catch (err: unknown) {
       const msg = errorMessage(err, 'Video upload failed.');
@@ -267,32 +332,42 @@ export const TopCommandBar: React.FC<Props> = ({
   };
 
   return (
-    <header className="bg-white border-b border-slate-200 select-none sticky top-0 z-40">
-      {/* 1. Slim 3-Cluster Top Command Bar */}
-      <div className="px-3 py-1.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 border-b border-slate-100 text-xs">
+    <header className="bg-white border-b border-slate-700/60 select-none sticky top-0 z-40">
+      {/* 1. Slim 3-Cluster Single-Row Top Command Bar */}
+      <div className="px-3 py-1.5 flex flex-wrap xl:flex-nowrap items-center justify-between gap-x-2 gap-y-1.5 border-b border-slate-200 text-xs">
         {/* LEFT CLUSTER: Mission & Source */}
-        <div className="flex items-center gap-1.5 pr-2 border-r border-slate-200/80 shrink-0">
-          <div className="flex items-center gap-1.5">
-            <div className="w-7 h-7 rounded-md bg-blue-600 text-white flex items-center justify-center font-bold shadow-xs">
+        <div className="flex items-center gap-1.5 pr-2 border-r border-slate-200/80 min-w-0 shrink">
+          <div className="flex items-center gap-1.5 shrink-0">
+            <div className="w-7 h-7 rounded-md bg-blue-600 text-white flex items-center justify-center font-bold shadow-xs shrink-0">
               <Shield className="w-4 h-4" />
             </div>
             <div className="leading-tight">
               <div className="flex items-center gap-1">
-                <span className="font-semibold text-slate-900 text-xs tracking-tight">GarudaSense</span>
-                <span className="hidden xl:inline-block px-1.5 py-0.5 rounded text-[10px] font-medium bg-blue-50 text-blue-700 border border-blue-200">
+                <span className="font-semibold text-slate-900 text-xs tracking-tight whitespace-nowrap">GarudaSense</span>
+                <span
+                  title={missionId}
+                  className="hidden xl:inline-block max-w-[108px] truncate px-1.5 py-0.5 rounded text-[10px] font-mono tabular-nums font-medium bg-blue-50 text-blue-700 border border-blue-200"
+                >
                   {missionId}
                 </span>
               </div>
             </div>
           </div>
 
-          <div className="flex items-center gap-1 bg-slate-50 border border-slate-200 px-1.5 py-1 rounded-md text-[11px]">
+          <div className="flex items-center gap-1 bg-slate-50 border border-slate-200 px-1.5 py-1 rounded-md text-[11px] min-w-0">
             <Video className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-            {sourceError && <span role="alert" className="text-red-700">{sourceError}</span>}
+            {sourceError && (
+              <span role="alert" title={sourceError} className="text-red-700 truncate max-w-[80px]">
+                {sourceError}
+              </span>
+            )}
             <select
               value={activeSource}
               onChange={(e) => handleSelectSource(e.target.value)}
-              className="bg-transparent text-[11px] text-slate-800 font-medium focus:outline-none cursor-pointer max-w-[125px] xl:max-w-[170px] truncate"
+              disabled={isSwitchingSource || isUploading}
+              aria-busy={isSwitchingSource}
+              title={activeSource || 'Select media source'}
+              className="bg-transparent text-[11px] text-slate-800 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 rounded cursor-pointer w-[112px] xl:w-[120px] 2xl:w-[172px] pr-1 truncate disabled:opacity-50"
             >
               {sources.map((s) => (
                 <option key={s.filename} value={s.filename}>
@@ -314,12 +389,13 @@ export const TopCommandBar: React.FC<Props> = ({
             />
             <button
               onClick={() => fileInputRef.current?.click()}
-              disabled={isUploading}
-              className="ml-0.5 text-blue-600 hover:text-blue-800 text-[11px] font-medium flex items-center gap-1 shrink-0"
+              disabled={isUploading || isSwitchingSource}
+              aria-busy={isUploading}
+              className="ml-0.5 text-blue-600 hover:text-blue-800 text-[11px] font-medium flex items-center gap-1 shrink-0 disabled:opacity-50"
               title="Upload MP4/AVI video from disk"
             >
-              <Upload className="w-3 h-3" />
-              <span>{isUploading ? '...' : 'Upload'}</span>
+              {isUploading ? <Loader2 className="w-3 h-3 animate-spin" /> : <Upload className="w-3 h-3" />}
+              <span>{isUploading ? 'Uploading...' : 'Upload'}</span>
             </button>
           </div>
 
@@ -332,7 +408,7 @@ export const TopCommandBar: React.FC<Props> = ({
         </div>
 
         {/* CENTER CLUSTER: Live Tactical Toggles */}
-        <div className="flex items-center gap-1 pr-2 border-r border-slate-200/80 shrink-0">
+        <div className="flex items-center gap-1 pr-2 border-r border-slate-200/80 shrink-0 whitespace-nowrap">
           <button
             onClick={handleToggleFlowOverlay}
             className={`flex items-center gap-1 px-1.5 py-1 rounded-md border text-[11px] font-medium transition-colors ${
@@ -342,7 +418,7 @@ export const TopCommandBar: React.FC<Props> = ({
             }`}
             title="Toggle Crowd Optical-Flow Overlay (Shortcut: F)"
           >
-            <Activity className="w-3 h-3" />
+            <Activity className="w-3 h-3 shrink-0" />
             <span>Flow (F)</span>
           </button>
 
@@ -355,7 +431,7 @@ export const TopCommandBar: React.FC<Props> = ({
             }`}
             title="Toggle Restricted-Zone Geofence (Shortcut: G)"
           >
-            <Layers className="w-3 h-3" />
+            <Layers className="w-3 h-3 shrink-0" />
             <span>Geofence (G)</span>
           </button>
 
@@ -368,39 +444,45 @@ export const TopCommandBar: React.FC<Props> = ({
             }`}
             title="Toggle 4G Low-Bandwidth Mode (Shortcut: L)"
           >
-            {lowBwMode ? <WifiOff className="w-3 h-3 text-amber-600" /> : <Wifi className="w-3 h-3 text-blue-600" />}
-            <span>4G Low-BW (L)</span>
+            {lowBwMode ? <WifiOff className="w-3 h-3 text-amber-600 shrink-0" /> : <Wifi className="w-3 h-3 text-blue-600 shrink-0" />}
+            <span><span className="hidden 2xl:inline">4G </span>Low-BW (L)</span>
           </button>
 
           <div className="flex items-center gap-1 bg-slate-50 border border-slate-200 px-1.5 py-1 rounded-md text-[11px]">
             <select
               value={visionMode}
               onChange={(e) => handleVisionModeChange(e.target.value as 'rgb' | 'low_light_clahe' | 'thermal_lut')}
-              className="bg-transparent text-[11px] text-slate-800 font-medium focus:outline-none cursor-pointer"
+              className="bg-transparent text-[11px] text-slate-800 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 rounded cursor-pointer"
               title="Vision Mode (Shortcut: V)"
+              aria-label="Vision Mode (Shortcut: V)"
             >
               <option value="rgb">RGB (V)</option>
               <option value="low_light_clahe">CLAHE (V)</option>
               <option value="thermal_lut">Thermal (V)</option>
             </select>
             {lowLight && (
-              <span className="px-1 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-300 text-[10px] font-semibold">
-                Low-Light
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-300 text-[10px] font-semibold font-mono tabular-nums">
+                <AlertTriangle className="w-2.5 h-2.5 text-amber-700 shrink-0" />
+                <span>Low-Light</span>
               </span>
             )}
           </div>
         </div>
 
         {/* RIGHT CLUSTER: Telemetry & Ops */}
-        <div className="flex items-center gap-1.5 shrink-0">
-          <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 px-2 py-1 rounded-md text-[11px] measured text-slate-700">
-            <span className="text-blue-700 font-semibold">{fps?.toFixed(1) ?? '—'} FPS</span>
+        <div className="flex items-center gap-1.5 shrink-0 whitespace-nowrap">
+          <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 px-2 py-1 rounded-md text-[11px] font-mono tabular-nums text-slate-700 shrink-0">
+            <span className="inline-block min-w-[60px] text-right font-mono tabular-nums text-blue-700 font-semibold">
+              {fps?.toFixed(1) ?? '—'} FPS
+            </span>
             <span className="text-slate-300">|</span>
-            <span className={lowBwMode ? 'text-amber-700 font-semibold' : 'text-slate-800'}>
+            <span className={`inline-block min-w-[78px] text-right font-mono tabular-nums ${lowBwMode ? 'text-amber-700 font-semibold' : 'text-slate-800'}`}>
               {bandwidthKbps?.toFixed(1) ?? '—'} kB/s
             </span>
             <span className="text-slate-300">|</span>
-            <span className="text-slate-600">RAM {ringBufferCount}/450</span>
+            <span className="inline-block min-w-[82px] text-right font-mono tabular-nums text-slate-600">
+              RAM {ringBufferCount}/450
+            </span>
           </div>
 
           <button
@@ -408,50 +490,57 @@ export const TopCommandBar: React.FC<Props> = ({
             className="flex items-center gap-1 px-1.5 py-1 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-[11px] font-medium transition-colors"
             title="Metrics & Benchmarks (Shortcut: M)"
           >
-            <Activity className="w-3 h-3 text-blue-600" />
+            <Activity className="w-3 h-3 text-blue-600 shrink-0" />
             <span>Metrics (M)</span>
           </button>
 
           {onResetDemo && (
             <button
               onClick={() => {
+                if (isResetting) return;
                 setGeofenceEnabled(false);
+                onGeofenceChange?.(false);
                 onResetDemo();
               }}
               disabled={isResetting}
+              aria-busy={isResetting}
               className="px-1.5 py-1 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-[11px] font-medium transition-colors disabled:opacity-50 flex items-center gap-1"
               title="1-Click Demo Reset (Shortcut: R)"
             >
-              {isResetting && <Loader2 className="w-3 h-3 animate-spin" />}
+              {isResetting && <Loader2 className="w-3 h-3 animate-spin shrink-0" />}
               <span>{isResetting ? 'Resetting...' : 'Reset (R)'}</span>
             </button>
           )}
 
           <div className="relative">
-            <button
-              onClick={() => setShowShortcutLegend(prev => !prev)}
-              aria-label="Keyboard shortcuts legend"
-              className="px-2 py-1 rounded-md border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-[11px] font-mono font-semibold"
-              title="Shortcuts: F (Flow) · G (Geofence) · L (Low-BW) · V (Vision) · R (Reset) · M (Metrics)"
-            >
-              ?
-            </button>
-            {showShortcutLegend && (
-              <div className="absolute right-0 mt-1.5 w-60 bg-white border border-slate-200 rounded-md shadow-lg p-2.5 text-[11px] text-slate-700 z-50 space-y-1">
-                <div className="font-semibold text-slate-900 border-b border-slate-100 pb-1">Operator Shortcuts</div>
-                <div><kbd className="font-mono font-semibold">F</kbd> — Flow Overlay ({flowOverlayEnabled ? 'On' : 'Off'})</div>
-                <div><kbd className="font-mono font-semibold">G</kbd> — Geofence ({geofenceEnabled ? 'On' : 'Off'})</div>
-                <div><kbd className="font-mono font-semibold">L</kbd> — 4G Low-BW Mode</div>
-                <div><kbd className="font-mono font-semibold">V</kbd> — Cycle Vision Mode</div>
-                <div><kbd className="font-mono font-semibold">R</kbd> — 1-Click Reset Demo</div>
-                <div><kbd className="font-mono font-semibold">M</kbd> — Metrics Modal</div>
-              </div>
-            )}
+              <button
+                onClick={() => setShowShortcutLegend(prev => !prev)}
+                aria-label="Keyboard shortcuts legend"
+                aria-expanded={showShortcutLegend}
+                className="px-2 py-1 rounded-md border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-[11px] font-mono font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+                title="Shortcuts: F (Flow) · G (Geofence) · L (Low-BW) · V (Vision) · R (Reset) · M (Metrics) · ? (Help)"
+              >
+                ?
+              </button>
+              {showShortcutLegend && (
+                <div className="absolute right-0 mt-1.5 w-60 bg-white border border-slate-200 rounded-md shadow-lg p-2.5 text-[11px] text-slate-700 z-50 space-y-1">
+                  <div className="font-semibold text-slate-900 border-b border-slate-100 pb-1">Operator Shortcuts</div>
+                  <div><kbd className="font-mono font-semibold">F</kbd> — Flow Overlay ({flowOverlayEnabled ? 'On' : 'Off'})</div>
+                  <div><kbd className="font-mono font-semibold">G</kbd> — Geofence ({geofenceEnabled ? 'On' : 'Off'})</div>
+                  <div><kbd className="font-mono font-semibold">L</kbd> — 4G Low-BW Mode</div>
+                  <div><kbd className="font-mono font-semibold">V</kbd> — Cycle Vision Mode</div>
+                  <div><kbd className="font-mono font-semibold">R</kbd> — 1-Click Reset Demo</div>
+                  <div><kbd className="font-mono font-semibold">M</kbd> — Metrics Modal</div>
+                  <div><kbd className="font-mono font-semibold">?</kbd> — Toggle Shortcuts Legend</div>
+                  <div><kbd className="font-mono font-semibold">Esc</kbd> — Close Open Modal / Menu</div>
+                </div>
+              )}
           </div>
 
           <button
             onClick={onOpenSealModal}
             disabled={isSealing}
+            aria-busy={isSealing}
             className="flex items-center gap-1 px-2.5 py-1 rounded-md bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-medium shadow-xs transition-colors disabled:opacity-50"
           >
             {isSealing ? <Loader2 className="w-3 h-3 animate-spin" /> : <Lock className="w-3 h-3" />}
@@ -539,7 +628,7 @@ export const TopCommandBar: React.FC<Props> = ({
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div className="p-3 rounded border border-slate-200 bg-slate-50">
                 <div className="text-[11px] text-slate-500">Current Stream Rate</div>
-                <div className="text-base font-semibold font-mono text-slate-900 mt-0.5">
+                <div className="text-base font-semibold font-mono tabular-nums text-slate-900 mt-0.5 min-w-[92px]">
                   {bandwidthKbps !== null ? `${bandwidthKbps.toFixed(1)} kB/s` : '—'}
                 </div>
                 <div className="text-[11px] text-slate-500 mt-0.5">
@@ -548,10 +637,10 @@ export const TopCommandBar: React.FC<Props> = ({
               </div>
               <div className="p-3 rounded border border-slate-200 bg-slate-50">
                 <div className="text-[11px] text-slate-500">4G Low-BW Baseline</div>
-                <div className="text-base font-semibold font-mono text-amber-700 mt-0.5">
+                <div className="text-base font-semibold font-mono tabular-nums text-amber-700 mt-0.5">
                   ~6.0 kB/s
                 </div>
-                <div className="text-[11px] text-slate-500 mt-0.5">
+                <div className="text-[11px] text-slate-500 mt-0.5 font-mono tabular-nums">
                   {bandwidthKbps !== null && !lowBwMode && bandwidthKbps > 6.0
                     ? `${(((bandwidthKbps - 6.0) / bandwidthKbps) * 100).toFixed(1)}% bandwidth saved in Low-BW`
                     : lowBwMode
@@ -561,7 +650,7 @@ export const TopCommandBar: React.FC<Props> = ({
               </div>
               <div className="p-3 rounded border border-slate-200 bg-slate-50">
                 <div className="text-[11px] text-slate-500">Automated Verification</div>
-                <div className="text-base font-semibold font-mono text-emerald-700 mt-0.5">
+                <div className="text-base font-semibold font-mono tabular-nums text-emerald-700 mt-0.5">
                   53 Pytest Passing
                 </div>
                 <div className="text-[11px] text-slate-500 mt-0.5">
@@ -584,7 +673,7 @@ export const TopCommandBar: React.FC<Props> = ({
                       <th className="py-1.5 px-2.5 text-right">CPU FPS</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100 font-mono">
+                  <tbody className="divide-y divide-slate-100 font-mono tabular-nums">
                     <tr>
                       <td className="py-1.5 px-2.5 font-sans">Basketball court (uav0000086_00000_v)</td>
                       <td className="py-1.5 px-2.5 text-right">83.73%</td>

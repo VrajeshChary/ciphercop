@@ -1,3 +1,4 @@
+import math
 from typing import Any, Dict, List, Literal, Optional, Tuple
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -54,6 +55,11 @@ class LoginRequest(BaseModel):
     username: str = Field(..., min_length=1)
     password: str = Field(..., min_length=1)
 
+    @field_validator("username", mode="before")
+    @classmethod
+    def _strip_username(cls, v: Any) -> Any:
+        return v.strip() if isinstance(v, str) else v
+
     model_config = ConfigDict(
         json_schema_extra={"example": {"username": "operator", "password": "operator123"}}
     )
@@ -83,10 +89,15 @@ class AlertActionRequest(BaseModel):
 
 
 class HandoverRequest(BaseModel):
-    from_drone_id: str = "UAV-01"
-    to_drone_id: str = "UAV-02"
-    target_video: str = "VisDrone-val-uav0000339_00001_v.avi"
-    track_id: str = "TRK-001"
+    from_drone_id: str = Field(default="UAV-01", min_length=1)
+    to_drone_id: str = Field(default="UAV-02", min_length=1)
+    target_video: str = Field(default="VisDrone-val-uav0000339_00001_v.avi", min_length=1)
+    track_id: str = Field(default="TRK-001", min_length=1)
+
+    @field_validator("from_drone_id", "to_drone_id", "target_video", "track_id", mode="before")
+    @classmethod
+    def _strip_strings(cls, v: Any) -> Any:
+        return v.strip() if isinstance(v, str) else v
 
     model_config = ConfigDict(
         json_schema_extra={
@@ -126,16 +137,28 @@ class PurgeResponse(BaseModel):
 
 
 class TelemetryPacket(BaseModel):
-    mission_id: str
+    mission_id: str = Field(..., min_length=1)
     frame_seq: int
-    lat: float = Field(..., ge=-90.0, le=90.0)
-    lon: float = Field(..., ge=-180.0, le=180.0)
-    alt_m: float = Field(..., gt=0.0, le=500.0)
-    pitch_deg: float = Field(..., ge=-90.0, le=0.0)
-    yaw_deg: float
-    timestamp: Optional[float] = None
+    lat: float = Field(..., ge=-90.0, le=90.0, allow_inf_nan=False)
+    lon: float = Field(..., ge=-180.0, le=180.0, allow_inf_nan=False)
+    alt_m: float = Field(..., ge=0.0, le=5000.0, allow_inf_nan=False)
+    pitch_deg: float = Field(..., ge=-90.0, le=90.0, allow_inf_nan=False)
+    yaw_deg: float = Field(..., allow_inf_nan=False)
+    timestamp: Optional[float] = Field(default=None, allow_inf_nan=False)
     low_bw_mode: bool = False
     targets: List[Tuple[str, float, float]] = []
+
+    @field_validator("mission_id", mode="before")
+    @classmethod
+    def _strip_mission_id(cls, v: Any) -> Any:
+        return v.strip() if isinstance(v, str) else v
+
+    @field_validator("lat", "lon", "alt_m", "pitch_deg", "yaw_deg", "timestamp", mode="after")
+    @classmethod
+    def _reject_non_finite_floats(cls, v: Optional[float]) -> Optional[float]:
+        if v is not None and not math.isfinite(v):
+            raise ValueError("Telemetry float value must be finite (no NaN or Infinity).")
+        return v
 
     model_config = ConfigDict(
         json_schema_extra={
@@ -158,3 +181,4 @@ class ResetDemoResponse(BaseModel):
     status: str
     active_video: str
     total_frames: int
+    purged_uploads: int = 0

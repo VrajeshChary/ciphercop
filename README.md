@@ -24,16 +24,9 @@ Select a bundled video or upload a clip. OpenCV decodes the selected source. On 
 - **Crowd-flow & density overlay**: `show_flow_overlay=True` renders an 8×6 Farneback optical-flow and density grid directly onto processed frames (cyan normal, amber `>= 3.5` persons/m² or moderate turbulence, crimson `>= 4.5` persons/m² or high opposing angular variance) with motion-vector arrows.
 - **Privacy & telemetry**: Detected bystanders receive upper-body/head Gaussian blur in RAM. The bundled videos have no synchronized camera telemetry or ground-area calibration, so geographic location and physical crowd density report as unavailable unless telemetry is supplied via `POST /api/v1/telemetry`.
 
-### 4-Scene VisDrone Benchmark (`edgefirst-yolov8s-openvino-int8-cpu`, Intel Core i5-13450HX CPU)
+### VisDrone release benchmark
 
-| Scene | Frames | False Positives | Precision | Recall | Partial Occlusion | Small & Occluded | CPU FPS |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| Basketball court (`uav0000086_00000_v`) | 400 | 3,075 | 83.73% | 79.53% | 4,714 / 6,700 (70.36%) | 632 / 1,156 (54.67%) | 17.57 |
-| Original crossing (`uav0000339_00001_v`) | 275 | 1,558 | 67.43% | 58.84% | 1,676 / 3,397 (49.34%) | 98 / 396 (24.75%) | 14.74 |
-| 3rd crossing (`uav0000137_00458_v`) | 233 | 3,824 | 65.80% | 79.13% | 5,787 / 7,416 (78.03%) | 7 / 24 (29.17%) | 9.16 |
-| 4th crossing (`uav0000305_00000_v`) | 184 | 1,615 | 16.32% | 52.24% | 5 / 45 (11.11%) | 5 / 45 (11.11%) | 14.57 |
-
-*(Measured with `benchmarks/compare_visdrone.py` across decode, detection/patch-check, crowd analysis, privacy blur, and drawing, with `show_flow_overlay=False`.)*
+The latest paired run covers seven VisDrone regression scenes and a reserved MOT test-dev overpass. It reports precision, recall, CPU throughput and results for small and occluded people. [4K person recovery and night throughput](deliverables/verification/visdrone-uhd-recovery/README.md) · [Intersection false-positive evaluation](deliverables/verification/visdrone-intersection-precision/README.md) · [Distant-person false-positive evaluation](deliverables/verification/visdrone-crossing-precision/README.md) · [Preview throughput and distant-person precision](deliverables/verification/visdrone-refinement/README.md) · [Previous throughput benchmark](deliverables/verification/visdrone-throughput/README.md) · [Release benchmark](deliverables/verification/visdrone-release/README.md)
 
 ## Evidence Vault
 
@@ -41,5 +34,5 @@ Select **Seal** (`POST /api/v1/evidence/seal/{mission_id}/{evidence_id}`) to per
 
 ## Verify
 
-- `python -m pytest -v` (**51 passed**)
+- `python -m pytest -v` (**53 passed in the committed baseline QA**)
 - With the server running: `python tests/verify_video_replay.py` and `python tests/verify_full_stack.py` (10/10 checks). Set `GARUDASENSE_EVIDENCE_DIR` before starting the server to isolate a verification run.

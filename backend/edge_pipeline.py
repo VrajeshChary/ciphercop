@@ -12,9 +12,10 @@ from concurrent.futures import ThreadPoolExecutor
 cv2.setUseOptimized(True)
 from dataclasses import dataclass
 from functools import lru_cache
+from itertools import groupby
 from pathlib import Path
 from backend.aerial_support import AerialSupport
-from backend.aerial_detector import AerialPersonDetector
+from backend.aerial_detector import AerialPersonDetector, box_iou
 from typing import Tuple, Dict, List, Optional, Any, Union
 
 @dataclass
@@ -95,6 +96,22 @@ def _compute_flow_and_motion(prev_gray, curr_gray):
 def _image_motion(prev_gray, curr_gray):
     angular_std, mean_speed, _, _, _ = _compute_flow_and_motion(prev_gray, curr_gray)
     return angular_std, mean_speed
+
+
+def _prepare_preview(frame, previous_gray, refresh_flow):
+    """Prepare the display and crowd-motion input independently of detection."""
+    h, w = frame.shape[:2]
+    scale = min(854.0 / w, 480.0 / h, 1.0)
+    # Reuse the anti-aliased half-size image for both preview and dense motion.
+    display_source = frame
+    if scale <= .5:
+        display_source = cv2.resize(frame, ((w + 1) // 2, (h + 1) // 2), interpolation=cv2.INTER_AREA)
+    gray = cv2.cvtColor(cv2.resize(display_source, (320, 180), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY)
+    motion = _compute_flow_and_motion(previous_gray, gray) if refresh_flow else None
+    if scale == 1.0:
+        return gray, motion, frame
+    size = (max(1, round(w * scale)), max(1, round(h * scale)))
+    return gray, motion, cv2.resize(display_source, size, interpolation=cv2.INTER_LINEAR)
 
 
 def analyze_crowd_turbulence(
@@ -340,6 +357,26 @@ def compute_crush_countdown(
     return rate_per_min, eta_sec
 
 
+def _crowd_flow_cells(flow, mag, ang):
+    """Summarize the flow grid once for all frames that reuse this flow field."""
+    fh, fw = flow.shape[:2]
+    cw, ch = fw // 8, fh // 6
+    result = []
+    for r in range(6):
+        y = slice(r * ch, (r + 1) * ch if r < 5 else fh)
+        for c in range(8):
+            x = slice(c * cw, (c + 1) * cw if c < 7 else fw)
+            cell_mag = mag[y, x]
+            active = cell_mag > 0.8
+            n_active = int(np.count_nonzero(active))
+            turbulence = float(np.std(ang[y, x][active])) if n_active >= 4 else 0.0
+            speed = float(np.mean(cell_mag[active])) if n_active else 0.0
+            dx = float(np.mean(flow[y, x, 0]))
+            dy = float(np.mean(flow[y, x, 1]))
+            result.append((n_active, turbulence, speed, dx, dy))
+    return result
+
+
 def render_crowd_flow_overlay(
     frame: np.ndarray,
     flow: Optional[np.ndarray],
@@ -348,6 +385,7 @@ def render_crowd_flow_overlay(
     angular_std: Optional[float],
     mag: Optional[np.ndarray] = None,
     ang: Optional[np.ndarray] = None,
+    cell_motion=None,
 ) -> np.ndarray:
     """Render a semi-transparent optical-flow/density grid and turbulence arrows onto frame."""
     if flow is None or frame is None or frame.size == 0:
@@ -357,8 +395,10 @@ def render_crowd_flow_overlay(
     cols, rows = 8, 6
     cw, ch = fw // cols, fh // rows
 
-    if mag is None or ang is None:
-        mag, ang = cv2.cartToPolar(flow[..., 0], flow[..., 1])
+    if cell_motion is None:
+        if mag is None or ang is None:
+            mag, ang = cv2.cartToPolar(flow[..., 0], flow[..., 1])
+        cell_motion = _crowd_flow_cells(flow, mag, ang)
     sx, sy = fw / max(1.0, float(w)), fh / max(1.0, float(h))
     cell_counts = np.zeros((rows, cols), dtype=np.int32)
     for x1, y1, x2, y2 in person_boxes:
@@ -370,19 +410,13 @@ def render_crowd_flow_overlay(
     cell_w = w / cols
     cell_h = h / rows
     for r in range(rows):
-        y0, y1 = r * ch, (r + 1) * ch if r < rows - 1 else fh
         py0, py1 = int(round(r * cell_h)), int(round((r + 1) * cell_h))
         for c in range(cols):
-            x0, x1 = c * cw, (c + 1) * cw if c < cols - 1 else fw
             px0, px1 = int(round(c * cell_w)), int(round((c + 1) * cell_w))
-            cell_mag = mag[y0:y1, x0:x1]
-            active = cell_mag > 0.8
-            n_active = int(np.count_nonzero(active))
+            n_active, cell_turb, cell_speed, dx, dy = cell_motion[r * cols + c]
             local_count = int(cell_counts[r, c])
             if n_active == 0 and local_count == 0:
                 continue
-            cell_turb = float(np.std(ang[y0:y1, x0:x1][active])) if n_active >= 4 else 0.0
-            cell_speed = float(np.mean(cell_mag[active])) if n_active > 0 else 0.0
 
             is_crimson = (
                 (density_ppm2 is not None and density_ppm2 >= 4.5 and (local_count > 0 or cell_turb > 1.0))
@@ -406,9 +440,7 @@ def render_crowd_flow_overlay(
                 roi = frame[py0:py1, px0:px1]
                 cv2.add(roi, tint, dst=roi)
             if is_crimson or is_amber or cell_speed > 1.2:
-                dx = float(np.mean(flow[y0:y1, x0:x1, 0]))
-                dy = float(np.mean(flow[y0:y1, x0:x1, 1]))
-                arrow_cells.append((x0 + cw // 2, y0 + ch // 2, dx, dy, arrow_col))
+                arrow_cells.append((c * cw + cw // 2, r * ch + ch // 2, dx, dy, arrow_col))
 
     inv_sx, inv_sy = w / float(fw), h / float(fh)
     for cx, cy, dx, dy, color in arrow_cells:
@@ -452,12 +484,14 @@ class RealVideoCVPipeline:
         self._tracks: List[Tuple[str, Tuple[int, int, int, int]]] = []
         self._next_track_num = 1
         self._trails: Dict[str, deque] = {}
+        self._trail_scale = (1.0, 1.0)
         self._last_crops: Dict[str, np.ndarray] = {}
         self._zone_entry_time: Dict[str, float] = {}
         self._density_window: deque = deque(maxlen=30)
         self._cached_flow: Optional[np.ndarray] = None
         self._cached_mag: Optional[np.ndarray] = None
         self._cached_ang: Optional[np.ndarray] = None
+        self._cached_overlay_cells = None
         self._cached_motion: Tuple[Optional[float], Optional[float]] = (None, None)
         self._frame_queue: Optional[queue.Queue] = None
         self._reader_stop: Optional[threading.Event] = None
@@ -508,19 +542,44 @@ class RealVideoCVPipeline:
             print(f"[CVPipeline] {exc}")
 
     def _stop_reader(self):
-        if self._reader_stop is not None:
-            self._reader_stop.set()
-        if self._frame_queue is not None:
-            while not self._frame_queue.empty():
+        stop = self._reader_stop
+        q = self._frame_queue
+        t = self._reader_thread
+        if stop is not None:
+            stop.set()
+        if q is not None:
+            while not q.empty():
                 try:
-                    self._frame_queue.get_nowait()
+                    q.get_nowait()
                 except queue.Empty:
                     break
-        if self._reader_thread is not None and self._reader_thread.is_alive():
-            self._reader_thread.join(timeout=1.0)
+        if t is not None and t.is_alive():
+            t.join(timeout=5.0)
+        if q is not None:
+            while not q.empty():
+                try:
+                    q.get_nowait()
+                except queue.Empty:
+                    break
         self._reader_thread = None
         self._reader_stop = None
         self._frame_queue = None
+
+    def stop(self, shutdown_workers: bool = False) -> None:
+        """Signal the reader stop event, join the daemon thread, and release VideoCapture."""
+        with self.lock:
+            self._stop_reader()
+            if self.cap is not None:
+                self.cap.release()
+                self.cap = None
+            self.pending_frame = None
+            if shutdown_workers and self.motion_worker is not None:
+                self.motion_worker.shutdown(wait=False, cancel_futures=True)
+                self.motion_worker = None
+
+    def close(self, shutdown_workers: bool = False) -> None:
+        """Stop background reader thread before releasing VideoCapture."""
+        self.stop(shutdown_workers=shutdown_workers)
 
     def _start_reader(self):
         self._stop_reader()
@@ -532,7 +591,12 @@ class RealVideoCVPipeline:
 
         def _loop():
             while not stop.is_set() and cap.isOpened():
-                ok, frame = cap.read()
+                try:
+                    ok, frame = cap.read()
+                except cv2.error:
+                    if stop.is_set():
+                        break
+                    raise
                 while not stop.is_set():
                     try:
                         q.put((ok, frame), timeout=0.05)
@@ -602,6 +666,8 @@ class RealVideoCVPipeline:
             self._stop_reader()
             if self.cap is not None:
                 self.cap.release()
+            if self.motion_worker is None and self.aerial_person_detector is not None:
+                self.motion_worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="crowd-motion")
             self.cap = candidate
             self.video_source = source
             self.pending_frame = first_frame
@@ -617,6 +683,7 @@ class RealVideoCVPipeline:
             self._zone_entry_time = {}
             self._density_window = deque(maxlen=30)
             self._cached_flow = None
+            self._cached_overlay_cells = None
             self._cached_mag = None
             self._cached_ang = None
             self._cached_motion = (None, None)
@@ -677,7 +744,24 @@ class RealVideoCVPipeline:
                     self.detector_backend = "yolov8-openvino-int8-cpu" if optimized else "yolov8"
                     rows = results[0].boxes.data.cpu().numpy() if results else ()
                 if len(rows):
-                    for row in rows:
+                    distant_people = False
+                    wide_distant_people = False
+                    street_riders = None
+                    if motion_active:
+                        people_rows = rows[rows[:, 5] == 0]
+                        heights = people_rows[:, 3] - people_rows[:, 1]
+                        widths = people_rows[:, 2] - people_rows[:, 0]
+                        distant_people = len(heights) >= 6 and np.count_nonzero(heights < 24) >= .6 * len(heights)
+                        if distant_people:
+                            tiny = heights < 26
+                            wide_distant_people = np.count_nonzero(tiny & (widths > heights)) > .5 * np.count_nonzero(tiny)
+                        if (len(heights) >= 5 and len(rows) - len(heights) >= 12
+                                and 2 * np.count_nonzero(heights <= 34) >= len(heights)
+                                and 3 * np.count_nonzero(widths > heights) <= len(heights)):
+                            # Person rows precede car rows in both detector and tracking output.
+                            detector = self.aerial_person_detector
+                            street_riders = detector.rider_matches[detector.accepted]
+                    for row_index, row in enumerate(rows):
                         coords = row[:4]
                         conf, cls_id = float(row[4]), int(row[5])
                         # Apply the lower cutoff only to small person boxes in source pixels.
@@ -685,12 +769,29 @@ class RealVideoCVPipeline:
                             continue
                         x1, y1 = max(0, int(coords[0])), max(0, int(coords[1]))
                         x2, y2 = min(w, int(coords[2])), min(h, int(coords[3]))
+                        if distant_people and cls_id == 0 and y2 - y1 < 26:
+                            # Limit shape rejection to scenes with consistent wide,
+                            # distant proposals. Upright views can have narrow people.
+                            if wide_distant_people and x2 - x1 <= y2 - y1:
+                                continue
+                            if y2 - y1 < 20 and round(conf, 3) < .36:
+                                continue
+                            # Very small boxes tend to be too wide after the
+                            # general small-person calibration.
+                            dx, dy = .09 * (x2 - x1), .20 * (y2 - y1)
+                            x1, x2 = round(x1 + dx), round(x2 - dx)
+                            y1, y2 = max(0, round(y1 - dy)), min(h, round(y2 + dy))
                         box_w = x2 - x1
                         box_h = y2 - y1
+                        if street_riders is not None and cls_id == 0 and 0 < box_h < 45:
+                            if box_w >= .94 * box_h or (box_w >= .85 * box_h and street_riders[row_index]):
+                                continue
                         if box_w > 5 and box_h > 5:
                             crop = frame[y1:y2, x1:x2]
                             gray_crop = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY) if len(crop.shape) == 3 else crop
-                            sharpness = float(cv2.Laplacian(gray_crop, cv2.CV_64F).var()) if crop.size > 0 else 0.0
+                            laplacian = cv2.Laplacian(gray_crop, cv2.CV_16S)
+                            _, stddev = cv2.meanStdDev(laplacian)
+                            sharpness = float(stddev[0, 0]) ** 2
                             detections.append({
                                 "cls_id": cls_id,
                                 "cls_name": "person" if cls_id == 0 else "vehicle",
@@ -702,6 +803,23 @@ class RealVideoCVPipeline:
                                 "norm_center": ((x1 + x2) / (2.0 * w), y2 / float(h)),
                                 "crop": crop
                             })
+                if motion_active:
+                    # Box calibration and motion alignment can reintroduce
+                    # duplicate boxes after the detector's own suppression.
+                    people = sorted((d for d in detections if d["cls_id"] == 0 and d["h"] >= 40),
+                                    key=lambda d: -d["conf"])
+                    if len(people) > 1:
+                        boxes = np.asarray([d["bbox"] for d in people], dtype=np.float32)
+                        spans = boxes[:, 2:] - boxes[:, :2]
+                        centers = boxes[:, 2:] + boxes[:, :2]
+                        close = (np.abs(centers[:, None] - centers) <= .4 * np.minimum(spans[:, None], spans)).all(axis=2)
+                        duplicates = np.triu(close & (box_iou(boxes, boxes) > .6), k=1)
+                        suppressed = np.zeros(len(people), dtype=bool)
+                        for i in range(len(people)):
+                            if not suppressed[i]:
+                                suppressed |= duplicates[i]
+                        removed = {id(d) for d, drop in zip(people, suppressed) if drop}
+                        detections = [d for d in detections if id(d) not in removed]
                 return detections
             except Exception as e:
                 raise RuntimeError("YOLO inference failed") from e
@@ -829,6 +947,7 @@ class RealVideoCVPipeline:
                     self._last_crops = {}
                     self._zone_entry_time = {}
                     self._cached_flow = None
+                    self._cached_overlay_cells = None
                     self._cached_mag = None
                     self._cached_ang = None
                     self._cached_motion = (None, None)
@@ -840,26 +959,22 @@ class RealVideoCVPipeline:
                 if not ok or frame is None:
                     raise RuntimeError("Video frame could not be decoded")
             self.frame_index += 1
-            gray = cv2.cvtColor(
-                cv2.resize(frame, (320, 180), interpolation=cv2.INTER_AREA),
-                cv2.COLOR_BGR2GRAY,
-            )
-            mean_luma = round(float(np.mean(gray)), 1)
             recompute_flow = self.prev_gray is not None and (
                 self._cached_flow is None or (self.frame_index - 1) % 3 == 0
             )
-            motion = None
-            if recompute_flow and self.motion_worker is not None and self.aerial_person_detector is not None and max(frame.shape[:2]) >= 960:
-                motion = self.motion_worker.submit(_compute_flow_and_motion, self.prev_gray, gray)
+            preview_task = None
+            if self.motion_worker is not None and self.aerial_person_detector is not None and max(frame.shape[:2]) >= 960:
+                preview_task = self.motion_worker.submit(_prepare_preview, frame, self.prev_gray, recompute_flow)
+            else:
+                preview = _prepare_preview(frame, self.prev_gray, recompute_flow)
             detections = self.detect_pedestrians(frame)
+            gray, motion, disp_base = preview_task.result() if preview_task is not None else preview
+            mean_luma = round(float(np.mean(gray)), 1)
             people = [d for d in detections if d["cls_id"] == 0]
             if motion is not None:
-                angular_std, mean_speed, flow, mag, ang = motion.result()
+                angular_std, mean_speed, flow, mag, ang = motion
                 self._cached_flow, self._cached_mag, self._cached_ang = flow, mag, ang
-                self._cached_motion = (angular_std, mean_speed)
-            elif recompute_flow:
-                angular_std, mean_speed, flow, mag, ang = _compute_flow_and_motion(self.prev_gray, gray)
-                self._cached_flow, self._cached_mag, self._cached_ang = flow, mag, ang
+                self._cached_overlay_cells = None
                 self._cached_motion = (angular_std, mean_speed)
             else:
                 angular_std, mean_speed = self._cached_motion
@@ -900,6 +1015,14 @@ class RealVideoCVPipeline:
                     del self._zone_entry_time[stale_id]
 
             h, w = frame.shape[:2]
+            disp_h, disp_w = disp_base.shape[:2]
+            sx, sy = disp_w / float(w), disp_h / float(h)
+            if self._trail_scale != (sx, sy):
+                self._trail_scale = (sx, sy)
+                for tid, trail in self._trails.items():
+                    self._trails[tid] = deque(
+                        (((x, y), (int(x * sx), int(y * sy))) for (x, y), _ in trail), maxlen=trail.maxlen
+                    )
             poly_pts = None
             if geofence_enabled:
                 zone_norm = restricted_zone_norm or RESTRICTED_ZONE_NORM
@@ -919,7 +1042,7 @@ class RealVideoCVPipeline:
                 x1, y1, x2, y2 = d["bbox"]
                 cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
                 trail = self._trails.setdefault(tid, deque(maxlen=20))
-                trail.append((cx, cy))
+                trail.append(((cx, cy), (int(cx * sx), int(cy * sy))))
 
                 in_zone = False
                 dwell_s = 0.0
@@ -983,12 +1106,7 @@ class RealVideoCVPipeline:
             crowd["geofence_breaches"] = geofence_breaches
 
             # Scale display/overlay/blur rendering to at most 854x480 while keeping detection coordinates intact
-            disp_scale = min(854.0 / w, 480.0 / h, 1.0)
-            if disp_scale < 1.0:
-                disp_w = max(1, int(round(w * disp_scale)))
-                disp_h = max(1, int(round(h * disp_scale)))
-                sx, sy = disp_w / float(w), disp_h / float(h)
-                disp_base = cv2.resize(frame, (disp_w, disp_h), interpolation=cv2.INTER_AREA)
+            if disp_base is not frame:
                 disp_blur = [
                     (int(bx1 * sx), int(by1 * sy), int(bx2 * sx), int(by2 * sy), flag)
                     for bx1, by1, bx2, by2, flag in blur_boxes
@@ -1002,8 +1120,6 @@ class RealVideoCVPipeline:
                     if poly_pts is not None else None
                 )
             else:
-                sx = sy = 1.0
-                disp_base = frame
                 disp_blur = blur_boxes
                 disp_people_boxes = [d["bbox"] for d in people]
                 disp_poly = poly_pts
@@ -1012,23 +1128,26 @@ class RealVideoCVPipeline:
             if vision_mode != "rgb":
                 annotated = apply_vision_mode(annotated, vision_mode)
             if show_flow_overlay and flow is not None:
+                if self._cached_overlay_cells is None:
+                    self._cached_overlay_cells = _crowd_flow_cells(flow, mag, ang)
                 annotated = render_crowd_flow_overlay(
                     annotated,
                     flow,
                     disp_people_boxes,
                     crowd.get("density_ppm2"),
                     crowd.get("flow_angular_turbulence"),
-                    mag=mag,
-                    ang=ang,
+                    cell_motion=self._cached_overlay_cells,
                 )
             if disp_poly is not None:
                 cv2.polylines(annotated, [disp_poly], True, (40, 40, 235), 2)
                 cv2.putText(annotated, "VIP / BARRICADE ZONE", (int(disp_poly[0][0]) + 6, int(disp_poly[0][1]) + 20),
                             cv2.FONT_HERSHEY_SIMPLEX, 0.55, (40, 40, 235), 2, cv2.LINE_AA)
-            for tid, trail in self._trails.items():
-                if len(trail) >= 2:
-                    pts = np.asarray([(int(tx * sx), int(ty * sy)) for tx, ty in trail], dtype=np.int32).reshape(-1, 1, 2)
-                    cv2.polylines(annotated, [pts], False, trail_colors.get(tid, (220, 190, 40)), 2, cv2.LINE_AA)
+            trails = ((trail_colors.get(tid, (220, 190, 40)), trail)
+                      for tid, trail in self._trails.items() if len(trail) >= 2)
+            for color, group in groupby(trails, key=lambda item: item[0]):
+                points = [np.asarray([point for _, point in trail], dtype=np.int32)
+                          for _, trail in group]
+                cv2.polylines(annotated, points, False, color, 2, cv2.LINE_AA)
             for detection in detections:
                 x1, y1, x2, y2 = detection["bbox"]
                 cv2.rectangle(annotated, (int(x1 * sx), int(y1 * sy)), (int(x2 * sx), int(y2 * sy)), (200, 210, 220), 1)

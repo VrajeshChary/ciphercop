@@ -29,18 +29,17 @@ class BSA2023EvidenceVault:
         self.storage_dir = storage_dir
         os.makedirs(self.storage_dir, exist_ok=True)
         self.registry_path = os.path.join(self.storage_dir, "sealed_manifests.sqlite3")
-        with self._connect_registry() as registry:
-            registry.execute("PRAGMA journal_mode=WAL;")
-            registry.execute("PRAGMA synchronous=NORMAL;")
         with self._connect_registry(write=True) as registry:
             registry.execute("CREATE TABLE IF NOT EXISTS records (id TEXT UNIQUE COLLATE NOCASE, manifest TEXT NOT NULL)")
 
     @contextmanager
     def _connect_registry(self, write: bool = False) -> Iterator[sqlite3.Connection]:
-        registry = sqlite3.connect(self.registry_path, timeout=30.0, isolation_level=None)
+        registry = sqlite3.connect(self.registry_path, timeout=10.0, isolation_level=None)
         try:
+            registry.execute("PRAGMA busy_timeout=10000;")
             registry.execute("PRAGMA foreign_keys=ON;")
-            registry.execute("PRAGMA busy_timeout=30000;")
+            registry.execute("PRAGMA journal_mode=WAL;")
+            registry.execute("PRAGMA synchronous=NORMAL;")
             if write:
                 registry.execute("BEGIN IMMEDIATE")
             yield registry

@@ -65,6 +65,23 @@ def test_between_detector_passes_requires_current_pixels_and_refreshes_after_two
     assert detector.method == "optical_flow_and_patch_check"
 
 
+def test_tiled_refresh_retains_current_evidence_only_outside_the_scanned_region():
+    detector = state()
+    detector.tiled = True
+    gray = np.zeros((80, 100), np.uint8)
+    gray[20:46, 16:36] = np.random.default_rng(19).integers(0, 255, (26, 20), np.uint8)
+    person = np.array([[32, 40, 72, 92, .9, 0]], np.float32)
+    empty = np.empty((0, 6), np.float32)
+    other_band = np.array([[90, 0, 200, 160]])
+    own_band = np.array([[0, 0, 90, 160]])
+    assert len(detector.select(person, gray)) == 1
+    assert len(detector._select_tiled(empty, other_band, gray.copy())) == 1
+    assert not len(detector._select_tiled(empty, own_band, gray.copy()))
+
+    assert len(detector.select(person, gray)) == 1
+    assert not len(detector._select_tiled(empty, other_band, np.zeros_like(gray)))
+
+
 def test_cached_mask_kernels_match_the_previous_privacy_blur():
     frame = np.random.default_rng(15).integers(0, 256, (100, 100, 3), dtype=np.uint8)
     expected = frame.copy()

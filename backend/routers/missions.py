@@ -1,4 +1,5 @@
 import os
+import re
 import time
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
@@ -68,24 +69,37 @@ def _resolve_maoc_agencies(alert: Dict[str, Any], requested: Optional[list[str]]
     return selected
 
 
+CAP_V12_NAMESPACE = "urn:oasis:names:tc:emergency:cap:1.2"
+_XML_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+
+
+def _xml_safe_text(value: Any, default: str = "") -> str:
+    """Normalize text and strip illegal XML 1.0 control bytes before ElementTree serialization."""
+    text = _XML_CTRL_RE.sub("", str(value if value is not None else "")).strip()
+    return text if text else default
+
+
 def _build_cap_v12(alert: Dict[str, Any], agencies: Optional[list[str]] = None) -> Tuple[Dict[str, Any], str, Dict[str, Any]]:
-    """Build a valid OASIS CAP v1.2 JSON dictionary, XML string, and unit assignment."""
-    alert_id = alert["alert_id"]
+    """Build a valid OASIS CAP v1.2 JSON dictionary, XML string via ElementTree, and unit assignment."""
+    alert_id = _xml_safe_text(alert.get("alert_id"), "UNKNOWN-ALERT")
     sent_ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S+00:00")
     identifier = f"CAP-{alert_id}-{int(time.time())}"
-    alert_type = str(alert.get("type", "")).upper()
+    alert_type = _xml_safe_text(alert.get("type"), "ALERT").upper()
     resolved_agencies = _resolve_maoc_agencies(alert, agencies)
     category = "Security" if ("WATCHLIST" in alert_type or "GEOFENCE" in alert_type) else "Safety"
-    severity = "Severe" if (float(alert.get("confidence", 0.0)) >= 0.7 or "CRUSH" in alert_type) else "Moderate"
+    severity = "Severe" if (float(alert.get("confidence") or 0.0) >= 0.7 or "CRUSH" in alert_type) else "Moderate"
 
     last_payload = stream_state.get("last_payload") or {}
     crowd = last_payload.get("crowd") or {}
     density_val = crowd.get("density_ppm2")
     density_str = f"{density_val:.2f}" if isinstance(density_val, (int, float)) else "unavailable"
-    modality_str = str(alert.get("modality") or (last_payload.get("quality_gate") or {}).get("active_modality") or "Person detection")
+    modality_str = _xml_safe_text(
+        alert.get("modality") or (last_payload.get("quality_gate") or {}).get("active_modality"),
+        "Person detection",
+    )
 
     sealed_list = get_vault().get_all_sealed_evidence()
-    merkle_str = sealed_list[-1]["merkle_root_sha256"] if sealed_list else "unsealed"
+    merkle_str = _xml_safe_text(sealed_list[-1]["merkle_root_sha256"] if sealed_list else "unsealed", "unsealed")
 
     drone = last_payload.get("drone") or {}
     lat = float(drone.get("lat", 17.4239))
@@ -103,11 +117,15 @@ def _build_cap_v12(alert: Dict[str, Any], agencies: Optional[list[str]] = None) 
             f"{lat + d:.5f},{lon + d:.5f} {lat + d:.5f},{lon - d:.5f} {lat - d:.5f},{lon - d:.5f}"
         )
 
+    title_text = _xml_safe_text(alert.get("title"), "Tactical Surveillance Alert")
+    location_text = _xml_safe_text(alert.get("location"), "Hyderabad Tactical Sector")
+    notes_text = _xml_safe_text(alert.get("officer_notes"), "None")
+
     parameters = [
         {"valueName": "density_ppm2", "value": density_str},
         {"valueName": "active_modality", "value": modality_str},
         {"valueName": "bsa63_merkle_sha256", "value": merkle_str},
-        {"valueName": "assigned_unit", "value": unit_assignment["assigned_unit"]},
+        {"valueName": "assigned_unit", "value": _xml_safe_text(unit_assignment["assigned_unit"])},
         {"valueName": "distance_m", "value": str(unit_assignment["distance_m"])},
         {"valueName": "eta_sec", "value": str(unit_assignment["eta_sec"])},
         {"valueName": "maoc_agencies", "value": ",".join(resolved_agencies)},
@@ -121,42 +139,43 @@ def _build_cap_v12(alert: Dict[str, Any], agencies: Optional[list[str]] = None) 
         "scope": "Public",
         "info": {
             "category": category,
-            "event": alert.get("title", "Tactical Surveillance Alert"),
+            "event": title_text,
             "urgency": "Immediate",
             "severity": severity,
             "certainty": "Observed",
             "senderName": "GarudaSense DFR Command Gateway (TGICCC)",
-            "headline": f"Dial 112 Dispatch: {alert.get('title', alert_id)}",
-            "description": f"Officer-confirmed alert {alert_id} at {alert.get('location', 'Mission Sector')}. Notes: {alert.get('officer_notes') or 'None'}",
+            "headline": f"Dial 112 Dispatch: {title_text or alert_id}",
+            "description": f"Officer-confirmed alert {alert_id} at {location_text}. Notes: {notes_text}",
             "parameter": parameters,
             "area": {
-                "areaDesc": alert.get("location", "Hyderabad Tactical Sector"),
+                "areaDesc": location_text,
                 "circle": area_circle,
                 "polygon": area_polygon,
             },
         },
     }
 
-    root = ET.Element("alert", xmlns="urn:oasis:names:tc:emergency:cap:1.2")
+    root = ET.Element("alert", xmlns=CAP_V12_NAMESPACE)
     for tag in ("identifier", "sender", "sent", "status", "msgType", "scope"):
         el = ET.SubElement(root, tag)
-        el.text = str(cap_json[tag])
+        el.text = _xml_safe_text(cap_json[tag])
     info_el = ET.SubElement(root, "info")
     for tag in ("category", "event", "urgency", "severity", "certainty", "senderName", "headline", "description"):
         el = ET.SubElement(info_el, tag)
-        el.text = str(cap_json["info"][tag])
+        el.text = _xml_safe_text(cap_json["info"][tag])
     for param in parameters:
         p_el = ET.SubElement(info_el, "parameter")
         vn = ET.SubElement(p_el, "valueName")
-        vn.text = param["valueName"]
+        vn.text = _xml_safe_text(param["valueName"])
         vv = ET.SubElement(p_el, "value")
-        vv.text = param["value"]
+        vv.text = _xml_safe_text(param["value"])
     area_el = ET.SubElement(info_el, "area")
     for tag in ("areaDesc", "circle", "polygon"):
         el = ET.SubElement(area_el, tag)
-        el.text = str(cap_json["info"]["area"][tag])
+        el.text = _xml_safe_text(cap_json["info"]["area"][tag])
 
-    cap_xml = '<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(root, encoding="unicode")
+    xml_body = ET.tostring(root, encoding="unicode")
+    cap_xml = "\n".join(['<?xml version="1.0" encoding="UTF-8"?>', xml_body])
     return cap_json, cap_xml, unit_assignment
 
 
@@ -167,14 +186,14 @@ def list_missions():
 
 @router.get("/api/v1/missions/{mission_id}/alerts")
 def get_alerts(mission_id: str):
-    validate_safe_id(mission_id, "mission_id")
+    mission_id = validate_safe_id(mission_id, "mission_id")
     return get_hitl_alerts().get(mission_id, [])
 
 
 @router.post("/api/v1/missions/{mission_id}/alerts/{alert_id}/action")
 def action_alert(mission_id: str, alert_id: str, payload: AlertActionRequest, user: Dict = Depends(get_current_user)):
-    validate_safe_id(mission_id, "mission_id")
-    validate_safe_id(alert_id, "alert_id")
+    mission_id = validate_safe_id(mission_id, "mission_id")
+    alert_id = validate_safe_id(alert_id, "alert_id")
     mission_alerts = get_hitl_alerts().get(mission_id, [])
     target_alert = next((a for a in mission_alerts if a["alert_id"] == alert_id), None)
     if not target_alert:
@@ -183,7 +202,7 @@ def action_alert(mission_id: str, alert_id: str, payload: AlertActionRequest, us
     status_mapped = "OFFICER_CONFIRMED" if payload.action.upper() == "CONFIRM" else "OFFICER_DISMISSED"
     target_alert["status"] = status_mapped
     target_alert["officer_action"] = payload.action.upper()
-    target_alert["officer_notes"] = payload.officer_notes
+    target_alert["officer_notes"] = payload.officer_notes.strip()
     target_alert["action_taken_by"] = f"{user['full_name']} ({user['designation']})"
     target_alert["action_timestamp"] = datetime.now(timezone.utc).isoformat()
     db.save_alert(mission_id, target_alert)
@@ -193,7 +212,7 @@ def action_alert(mission_id: str, alert_id: str, payload: AlertActionRequest, us
         action=payload.action.upper(),
         status=status_mapped,
         officer_id=user.get("username", "operator"),
-        officer_notes=payload.officer_notes,
+        officer_notes=target_alert["officer_notes"],
         action_timestamp=target_alert["action_timestamp"],
         payload=target_alert,
     )
@@ -214,7 +233,7 @@ def action_alert(mission_id: str, alert_id: str, payload: AlertActionRequest, us
     summary="Dispatch confirmed alert to Dial-112 (OASIS CAP v1.2) with nearest FRV/2W unit",
 )
 def dispatch_cap_alert(alert_id: str, payload: Optional[CapDispatchRequest] = Body(default=None)):
-    validate_safe_id(alert_id, "alert_id")
+    alert_id = validate_safe_id(alert_id, "alert_id")
     target_alert = None
     target_mission_id = None
     for m_id, mission_alerts in get_hitl_alerts().items():
@@ -226,12 +245,49 @@ def dispatch_cap_alert(alert_id: str, payload: Optional[CapDispatchRequest] = Bo
         raise HTTPException(status_code=404, detail="Alert not found")
     if target_alert.get("status") != "OFFICER_CONFIRMED":
         raise HTTPException(status_code=409, detail="Alert must be OFFICER_CONFIRMED before CAP v1.2 dispatch.")
+
+    # Idempotent guard: return existing CAP v1.2 dispatch packet cleanly without duplicating audit rows
+    existing_cap_json = target_alert.get("cap_dispatch")
+    existing_cap_xml = target_alert.get("cap_xml")
+    if existing_cap_json and existing_cap_xml:
+        meta = target_alert.get("cap_dispatch_meta") or {}
+        if not meta:
+            params = {
+                p.get("valueName"): p.get("value")
+                for p in (existing_cap_json.get("info") or {}).get("parameter", [])
+                if isinstance(p, dict)
+            }
+            agencies_raw = str(params.get("maoc_agencies", ""))
+            meta = {
+                "assigned_unit": params.get("assigned_unit", "FRV-HYD-112-04"),
+                "distance_m": float(params.get("distance_m", 0.0)),
+                "eta_sec": float(params.get("eta_sec", 0.0)),
+                "maoc_agencies": [a for a in agencies_raw.split(",") if a] or ["IPCC_STATE_POLICE"],
+            }
+        return {
+            "status": "dispatched",
+            "alert_id": alert_id,
+            "assigned_unit": meta["assigned_unit"],
+            "distance_m": meta["distance_m"],
+            "eta_sec": meta["eta_sec"],
+            "maoc_agencies": meta["maoc_agencies"],
+            "cap_json": existing_cap_json,
+            "cap_xml": existing_cap_xml,
+            "xml_download_url": f"/api/v1/alerts/{alert_id}/cap.xml",
+        }
+
     requested_agencies = payload.agencies if payload else None
     resolved_agencies = _resolve_maoc_agencies(target_alert, requested_agencies)
     cap_json, cap_xml, unit_assignment = _build_cap_v12(target_alert, agencies=resolved_agencies)
     stream_state["active_dispatch_route"] = unit_assignment
     target_alert["cap_dispatch"] = cap_json
     target_alert["cap_xml"] = cap_xml
+    target_alert["cap_dispatch_meta"] = {
+        "assigned_unit": unit_assignment["assigned_unit"],
+        "distance_m": unit_assignment["distance_m"],
+        "eta_sec": unit_assignment["eta_sec"],
+        "maoc_agencies": resolved_agencies,
+    }
     if target_mission_id and target_mission_id in missions:
         db.save_alert(target_mission_id, target_alert)
         db.log_hitl_action(
@@ -267,7 +323,7 @@ def dispatch_cap_alert(alert_id: str, payload: Optional[CapDispatchRequest] = Bo
 
 @router.get("/api/v1/alerts/{alert_id}/cap.xml")
 def download_cap_xml(alert_id: str):
-    validate_safe_id(alert_id, "alert_id")
+    alert_id = validate_safe_id(alert_id, "alert_id")
     target_alert = None
     for mission_alerts in get_hitl_alerts().values():
         target_alert = next((a for a in mission_alerts if a["alert_id"] == alert_id), None)
@@ -277,14 +333,14 @@ def download_cap_xml(alert_id: str):
         raise HTTPException(status_code=404, detail="CAP v1.2 dispatch not found for this alert.")
     return Response(
         content=target_alert["cap_xml"],
-        media_type="application/xml",
-        headers={"Content-Disposition": f'attachment; filename="CAP_{alert_id}.xml"'},
+        media_type="application/xml; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="Dial112_CAPv12_{alert_id}.xml"'},
     )
 
 
 @router.get("/api/v1/missions/{mission_id}/watchlist")
 def get_watchlist(mission_id: str):
-    validate_safe_id(mission_id, "mission_id")
+    mission_id = validate_safe_id(mission_id, "mission_id")
     wl = watchlists.get(mission_id, {})
     return list(wl.values())
 
@@ -300,8 +356,17 @@ async def add_watchlist_target(
     fir_reference: str = Form(""),
     file: Optional[UploadFile] = File(None),
 ):
-    validate_safe_id(mission_id, "mission_id")
-    validate_safe_id(target_id, "target_id")
+    mission_id = validate_safe_id(mission_id, "mission_id")
+    target_id = validate_safe_id(target_id, "target_id")
+    clean_name = target_name.strip()
+    clean_upper = upper_color.strip()
+    clean_lower = lower_color.strip()
+    clean_bag = bag_type.strip() or "None"
+    clean_fir = fir_reference.strip()
+    if not clean_name:
+        raise HTTPException(status_code=422, detail="target_name must not be empty or whitespace.")
+    if not clean_upper or not clean_lower:
+        raise HTTPException(status_code=422, detail="upper_color and lower_color must not be empty or whitespace.")
     if mission_id not in watchlists:
         watchlists[mission_id] = {}
 
@@ -326,14 +391,14 @@ async def add_watchlist_target(
             )
         color_profile = extract_color_descriptor(img)
 
-    appearance_profile = extract_appearance_profile(img, upper_color=upper_color, lower_color=lower_color)
+    appearance_profile = extract_appearance_profile(img, upper_color=clean_upper, lower_color=clean_lower)
     record = {
         "target_id": target_id,
-        "target_name": target_name,
-        "upper_color": upper_color,
-        "lower_color": lower_color,
-        "bag_type": bag_type,
-        "fir_reference": fir_reference,
+        "target_name": clean_name,
+        "upper_color": clean_upper,
+        "lower_color": clean_lower,
+        "bag_type": clean_bag,
+        "fir_reference": clean_fir,
         "color_profile": color_profile,
         "appearance_profile": appearance_profile,
         "registered_at": datetime.now(timezone.utc).isoformat(),
@@ -344,7 +409,7 @@ async def add_watchlist_target(
 
 @router.post("/api/v1/missions/{mission_id}/handover")
 def handover_drone_reid(mission_id: str, req: HandoverRequest):
-    validate_safe_id(mission_id, "mission_id")
+    mission_id = validate_safe_id(mission_id, "mission_id")
     if mission_id not in missions:
         raise HTTPException(status_code=404, detail="Mission not found")
     safe_name = os.path.basename(req.target_video)
@@ -418,7 +483,7 @@ def handover_drone_reid(mission_id: str, req: HandoverRequest):
 
 @router.get("/api/v1/missions/{mission_id}/aar.pdf")
 def download_mission_aar_pdf(mission_id: str):
-    validate_safe_id(mission_id, "mission_id")
+    mission_id = validate_safe_id(mission_id, "mission_id")
     if not HAS_REPORTLAB:
         raise HTTPException(status_code=501, detail="PDF generation requires ReportLab.")
     if mission_id not in missions:
@@ -455,7 +520,7 @@ def download_mission_aar_pdf(mission_id: str):
     return Response(
         content=buffer.getvalue(),
         media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="Mission_AAR_{mission_id}.pdf"'},
+        headers={"Content-Disposition": f'attachment; filename="GarudaSense_AAR_{mission_id}.pdf"'},
     )
 
 
@@ -466,7 +531,7 @@ def download_mission_aar_pdf(mission_id: str):
     summary="DPDP data-minimization purge of unsealed frames & unconfirmed alerts",
 )
 def purge_unsealed(mission_id: str):
-    validate_safe_id(mission_id, "mission_id")
+    mission_id = validate_safe_id(mission_id, "mission_id")
     if mission_id not in missions:
         raise HTTPException(status_code=404, detail="Mission not found")
     return purge_unsealed_mission_data(mission_id)

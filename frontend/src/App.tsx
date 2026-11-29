@@ -14,8 +14,10 @@ import { EvidenceVaultView } from './components/EvidenceVaultView';
 import { WatchlistDirectoryView } from './components/WatchlistDirectoryView';
 import { TamperVerificationModal } from './components/TamperVerificationModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { ToastContainer, type ToastItem, type ToastTone } from './components/ToastContainer';
 import { extractApiError, errorMessage } from './utils/apiError';
-import { Lock, WifiOff, CheckCircle2, AlertTriangle, X } from 'lucide-react';
+import { formatIstTime } from './utils/timeFormat';
+import { Lock, Wifi, WifiOff, Loader2 } from 'lucide-react';
 
 export const App: React.FC = () => {
   const missionId = 'M-HYD-2026-01';
@@ -38,16 +40,24 @@ export const App: React.FC = () => {
   const [isTamperModalOpen, setIsTamperModalOpen] = useState(false);
   const [watchlist, setWatchlist] = useState<WatchlistTarget[]>([]);
   const [ringBufferCount, setRingBufferCount] = useState(0);
-  const [toasts, setToasts] = useState<Array<{ id: string; type: 'success' | 'error'; message: string }>>([]);
+  const [geofenceActive, setGeofenceActive] = useState(false);
+  const [visionMode, setVisionMode] = useState<'rgb' | 'low_light_clahe' | 'thermal_lut'>('rgb');
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
   const toastTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
+  const sealInFlightRef = useRef(false);
+  const resetInFlightRef = useRef(false);
 
-  const addToast = useCallback((type: 'success' | 'error', message: string) => {
+  const dismissToast = useCallback((id: string) => {
+    setToasts(prev => prev.filter(t => t.id !== id));
+  }, []);
+
+  const addToast = useCallback((type: ToastTone, message: string) => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    setToasts(prev => [...prev.slice(-3), { id, type, message }]);
+    setToasts(prev => [...prev.slice(-2), { id, type, message }]);
     const timer = setTimeout(() => {
       toastTimersRef.current.delete(timer);
       setToasts(prev => prev.filter(t => t.id !== id));
-    }, 4500);
+    }, 4000);
     toastTimersRef.current.add(timer);
   }, []);
 
@@ -129,12 +139,62 @@ export const App: React.FC = () => {
       sock.onclose = null;
       sock.onerror = null;
       if (sock.readyState === WebSocket.OPEN || sock.readyState === WebSocket.CONNECTING) {
-        sock.close();
+        try {
+          sock.close(1000, 'cleanup');
+        } catch (closeErr: unknown) {
+          console.warn('[WebSocket:close]', closeErr);
+        }
       }
     };
 
+    let latestHiddenFrame: LiveTelemetryFrame | null = null;
+    let latestHiddenBytes: number | null = null;
+    let lastSourceVideo: string | undefined;
+
+    const applyFramePacket = (data: LiveTelemetryFrame, size: number | null) => {
+      if (size !== null) setPayloadBytes(size);
+      setCurrentFrame(data);
+      setLowBwMode(Boolean(data.low_bw_mode));
+      setRingBufferCount(data.vault_status?.ring_buffer_count ?? 0);
+      const nextDensity = data.crowd?.density_ppm2;
+      if (lastSourceVideo !== data.source_video) {
+        lastSourceVideo = data.source_video;
+        setDensityHistory(
+          Number.isFinite(nextDensity) && nextDensity !== null
+            ? [{
+                time: formatIstTime(data.timestamp_utc || new Date()),
+                density: nextDensity,
+                turbulence: data.crowd.flow_angular_turbulence ?? 0,
+              }]
+            : []
+        );
+      } else if (Number.isFinite(nextDensity) && nextDensity !== null) {
+        setDensityHistory(prev => [
+          ...prev,
+          {
+            time: formatIstTime(data.timestamp_utc || new Date()),
+            density: nextDensity,
+            turbulence: data.crowd.flow_angular_turbulence ?? 0,
+          },
+        ].slice(-60));
+      }
+    };
+
+    const onVisibilityChange = () => {
+      if (stopped || document.hidden) return;
+      if (latestHiddenFrame !== null) {
+        const frameToRender = latestHiddenFrame;
+        const sizeToRender = latestHiddenBytes;
+        latestHiddenFrame = null;
+        latestHiddenBytes = null;
+        applyFramePacket(frameToRender, sizeToRender);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
     const connectWebSocket = () => {
       if (stopped) return;
+      reconnectTimeout = undefined;
       closeSocket(wsRef.current);
       const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
       const ws = new WebSocket(`${protocol}//${location.host}/ws/v1/missions/${missionId}/live`);
@@ -143,7 +203,6 @@ export const App: React.FC = () => {
       let frames = 0;
       let start = performance.now();
       let failure = '';
-      let source: string | undefined;
       ws.onopen = () => {
         if (stopped || wsRef.current !== ws) {
           closeSocket(ws);
@@ -155,6 +214,12 @@ export const App: React.FC = () => {
         setConnectionError(null);
         if (meter !== undefined) clearInterval(meter);
         meter = setInterval(() => {
+          if (document.hidden) {
+            frames = 0;
+            bytes = 0;
+            start = performance.now();
+            return;
+          }
           const now = performance.now();
           const elapsed = Math.max(1, now - start);
           setBandwidthKbps(bytes / elapsed);
@@ -178,20 +243,15 @@ export const App: React.FC = () => {
           }
           if (typeof data.frame_seq !== 'number') return;
           frames++;
-          setPayloadBytes(size);
-          setCurrentFrame(data);
-          setLowBwMode(Boolean(data.low_bw_mode));
-          setRingBufferCount(data.vault_status?.ring_buffer_count ?? 0);
-          if (source !== data.source_video) setDensityHistory([]);
-          source = data.source_video;
-          if (Number.isFinite(data.crowd?.density_ppm2)) {
-            setDensityHistory(prev => [...prev.slice(-25), {
-              time: new Date().toLocaleTimeString(),
-              density: data.crowd.density_ppm2,
-              turbulence: data.crowd.flow_angular_turbulence
-            }]);
+          if (document.hidden) {
+            // Buffer only the latest frame in background tab; resume on visibilitychange
+            latestHiddenFrame = data as LiveTelemetryFrame;
+            latestHiddenBytes = size;
+            return;
           }
-        } catch {
+          applyFramePacket(data as LiveTelemetryFrame, size);
+        } catch (parseErr: unknown) {
+          console.warn('[WebSocket:onmessage]', parseErr);
           setConnectionError('Could not decode a stream message.');
         }
       };
@@ -211,6 +271,8 @@ export const App: React.FC = () => {
         setBandwidthKbps(null);
         setFps(null);
         setDensityHistory([]);
+        latestHiddenFrame = null;
+        latestHiddenBytes = null;
         setConnectionError(failure || 'Reconnecting...');
         reconnectTimeout = setTimeout(connectWebSocket, backoffMs);
         backoffMs = Math.min(4000, backoffMs * 2);
@@ -219,8 +281,11 @@ export const App: React.FC = () => {
     connectWebSocket();
     return () => {
       stopped = true;
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       if (meter !== undefined) clearInterval(meter);
       if (reconnectTimeout !== undefined) clearTimeout(reconnectTimeout);
+      latestHiddenFrame = null;
+      latestHiddenBytes = null;
       closeSocket(wsRef.current);
       wsRef.current = null;
     };
@@ -242,7 +307,8 @@ export const App: React.FC = () => {
 
   // Seal Incident Evidence
   const handleSealBuffer = useCallback(async () => {
-    if (isSealing) return;
+    if (sealInFlightRef.current || isSealing) return;
+    sealInFlightRef.current = true;
     setIsSealing(true);
     const evId = `EV-${new Date().getFullYear()}-HYD-${crypto.randomUUID()}`;
     try {
@@ -258,6 +324,7 @@ export const App: React.FC = () => {
     } catch (e: unknown) {
       addToast('error', errorMessage(e, 'Could not seal the buffer.'));
     } finally {
+      sealInFlightRef.current = false;
       setIsSealing(false);
     }
   }, [isSealing, missionId, addToast]);
@@ -330,9 +397,17 @@ export const App: React.FC = () => {
     }
   }, [missionId, loadInitialData, addToast]);
 
+  // Reset active frame preview cleanly while switching source clips
+  const handleSourceChanged = useCallback(async () => {
+    setCurrentFrame(null);
+    setDensityHistory([]);
+    await loadInitialData();
+  }, [loadInitialData]);
+
   // 1-Click Jury Demo Reset
   const handleResetDemo = useCallback(async () => {
-    if (isResetting) return;
+    if (resetInFlightRef.current || isResetting) return;
+    resetInFlightRef.current = true;
     setIsResetting(true);
     try {
       const res = await fetch('/api/v1/demo/reset', { method: 'POST' });
@@ -343,6 +418,7 @@ export const App: React.FC = () => {
         setDensityHistory([]);
         setCurrentFrame(null);
         setLowBwMode(false);
+        setGeofenceActive(false);
         setRingBufferCount(0);
         setFps(null);
         setBandwidthKbps(null);
@@ -357,6 +433,7 @@ export const App: React.FC = () => {
     } catch (e: unknown) {
       addToast('error', errorMessage(e, 'Demo reset failed.'));
     } finally {
+      resetInFlightRef.current = false;
       setIsResetting(false);
     }
   }, [isResetting, loadInitialData, addToast]);
@@ -369,7 +446,7 @@ export const App: React.FC = () => {
         const data = await res.json();
         setRingBufferCount(0);
         await loadInitialData();
-        addToast('success', `DPDP purge complete: ${data.purged_ring_buffer_frames} frames & ${data.purged_unconfirmed_alerts} unconfirmed alerts wiped`);
+        addToast('warning', `DPDP purge complete: ${data.purged_ring_buffer_frames} frames & ${data.purged_unconfirmed_alerts} unconfirmed alerts wiped`);
       } else {
         throw new Error(await extractApiError(res, 'DPDP purge failed.'));
       }
@@ -396,9 +473,11 @@ export const App: React.FC = () => {
         activeTab={activeTab}
         onSelectTab={setActiveTab}
         pendingAlertsCount={pendingAlertsCount}
-        onSourceChanged={loadInitialData}
+        onSourceChanged={handleSourceChanged}
         onResetDemo={handleResetDemo}
         onNotify={addToast}
+        onGeofenceChange={setGeofenceActive}
+        onVisionModeChange={setVisionMode}
         lowLight={Boolean(currentFrame?.crowd?.low_light)}
         gpsAnomaly={currentFrame?.telemetry_status === 'GPS_ANOMALY_HOLD'}
       />
@@ -421,17 +500,20 @@ export const App: React.FC = () => {
           <div className="flex flex-col gap-4">
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 items-stretch">
               {/* Left Column (50%): Live Privacy-Filtered Aerial Optical Feed */}
-              <div className="flex flex-col gap-3 min-w-0">
+              <div className="flex flex-col gap-3 min-w-0 h-full">
                 <ErrorBoundary panelName="Live Aerial Feed">
                   <LiveAerialFeed
                     currentFrame={currentFrame}
                     densityHistory={densityHistory}
+                    fps={fps}
+                    geofenceActive={geofenceActive}
+                    visionMode={visionMode}
                   />
                 </ErrorBoundary>
               </div>
 
               {/* Right Column (50%): Real MapLibre GL Tactical GIS Map */}
-              <div className="min-h-[420px] min-w-0">
+              <div className="flex flex-col min-h-[420px] min-w-0 h-full">
                 <ErrorBoundary panelName="Geospatial Radar">
                   <GeospatialMap currentFrame={currentFrame} />
                 </ErrorBoundary>
@@ -439,7 +521,7 @@ export const App: React.FC = () => {
             </div>
 
             {/* Bottom: Structured Tabbed Command Dock */}
-            <div className="rounded-[var(--radius-card)] overflow-hidden border border-[var(--color-rule)] bg-white shadow-xs">
+            <div className="rounded-[var(--radius-card)] overflow-hidden border border-slate-700/60 bg-white shadow-xs">
               <ErrorBoundary panelName="Forensics & HITL Dock">
                 <ForensicsDrawer
                   alerts={alerts}
@@ -495,41 +577,87 @@ export const App: React.FC = () => {
       </main>
 
       {/* 3. Global Bottom Flight Telemetry & Sealing Status Strip */}
-      <footer className="bg-white border-t border-slate-200 px-5 py-2 text-xs flex flex-wrap items-center justify-between gap-3 text-slate-600 select-none">
-        <div className="flex items-center gap-3">
-          <div className="flex items-center gap-1.5 font-medium text-slate-800">
-            <span className={`w-2 h-2 rounded-full ${isConnected ? 'bg-emerald-500' : 'bg-amber-500 animate-pulse'}`} />
-            <span>Video replay connection</span>
+      <footer className="bg-white border-t border-slate-700/60 px-5 py-2 text-xs flex flex-wrap items-center justify-between gap-3 text-slate-600 select-none">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className={`inline-flex items-center gap-1.5 font-medium shrink-0 px-2 py-0.5 rounded border ${
+            isConnected
+              ? 'bg-emerald-50 text-emerald-900 border-emerald-200'
+              : 'bg-amber-50 text-amber-900 border-amber-200'
+          }`}>
+            {isConnected ? (
+              <Wifi className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+            ) : (
+              <WifiOff className="w-3.5 h-3.5 text-amber-600 animate-pulse shrink-0" />
+            )}
+            <span>{isConnected ? 'Video replay connection · Live' : 'Video replay connection · Reconnecting'}</span>
           </div>
           <span className="text-slate-300">|</span>
-          <div className="measured text-[11px] text-slate-600 flex flex-wrap items-center gap-2">
-            <span>Frame: <strong className="text-slate-900 font-mono">#{currentFrame?.frame_seq ?? '---'}</strong></span>
+          <div className="font-mono tabular-nums text-[11px] text-slate-600 flex flex-wrap items-center gap-2">
+            <span>
+              Frame:{' '}
+              <strong className="inline-block min-w-[44px] text-slate-900 font-mono tabular-nums">
+                #{currentFrame?.frame_seq ?? '---'}
+              </strong>
+            </span>
             <span>·</span>
-            <span>Alt: <strong className="text-slate-800">{currentFrame?.drone?.alt_m?.toFixed(1) ?? '—'}m</strong></span>
+            <span>
+              Alt:{' '}
+              <strong className="inline-block min-w-[46px] text-right text-slate-800 font-mono tabular-nums">
+                {currentFrame?.drone?.alt_m?.toFixed(1) ?? '—'}m
+              </strong>
+            </span>
             <span>·</span>
-            <span>Pitch: <strong className="text-slate-800">{currentFrame?.drone?.pitch_deg?.toFixed(1) ?? '—'}°</strong></span>
+            <span>
+              Pitch:{' '}
+              <strong className="inline-block min-w-[46px] text-right text-slate-800 font-mono tabular-nums">
+                {currentFrame?.drone?.pitch_deg?.toFixed(1) ?? '—'}°
+              </strong>
+            </span>
             <span>·</span>
-            <span>Hdg: <strong className="text-slate-800">{currentFrame?.drone?.yaw_deg?.toFixed(0) ?? '—'}°</strong></span>
+            <span>
+              Hdg:{' '}
+              <strong className="inline-block min-w-[36px] text-right text-slate-800 font-mono tabular-nums">
+                {currentFrame?.drone?.yaw_deg?.toFixed(0) ?? '—'}°
+              </strong>
+            </span>
             <span>·</span>
-            <span>GPS: <strong className="text-slate-800">{currentFrame?.drone?.lat?.toFixed(5) ?? '—'}° N, {currentFrame?.drone?.lon?.toFixed(5) ?? '—'}° E</strong></span>
+            <span>
+              GPS:{' '}
+              <strong className="inline-block min-w-[168px] text-slate-800 font-mono tabular-nums">
+                {currentFrame?.drone?.lat?.toFixed(5) ?? '—'}° N, {currentFrame?.drone?.lon?.toFixed(5) ?? '—'}° E
+              </strong>
+            </span>
             <span>·</span>
-            <span>Rate: <strong className="text-slate-900 font-mono">{fps?.toFixed(1) ?? '—'} FPS</strong></span>
+            <span>
+              Rate:{' '}
+              <strong className="inline-block min-w-[60px] text-right text-slate-900 font-mono tabular-nums">
+                {fps?.toFixed(1) ?? '—'} FPS
+              </strong>
+            </span>
             <span>·</span>
-            <span>Packet: <strong className="text-slate-900 font-mono">{payloadBytes === null ? '—' : (payloadBytes / 1000).toFixed(1)} kB</strong></span>
+            <span>
+              Packet:{' '}
+              <strong className="inline-block min-w-[54px] text-right text-slate-900 font-mono tabular-nums">
+                {payloadBytes === null ? '—' : (payloadBytes / 1000).toFixed(1)} kB
+              </strong>
+            </span>
           </div>
         </div>
 
-        <div className="flex items-center gap-4">
-          <div className="text-[11px] measured text-slate-600">
+        <div className="flex items-center gap-4 shrink-0">
+          <div className="text-[11px] font-mono tabular-nums text-slate-600">
             Volatile Ring Buffer:{' '}
-            <strong className="text-blue-700">{ringBufferCount} / 450 frames</strong>
+            <strong className="inline-block min-w-[92px] text-right text-blue-700 font-mono tabular-nums">
+              {ringBufferCount} / 450 frames
+            </strong>
           </div>
           <button
             onClick={handleSealBuffer}
             disabled={isSealing}
-            className="flex items-center gap-1 px-3 py-1 rounded bg-blue-600 hover:bg-blue-700 text-white font-medium text-xs shadow-xs transition-colors"
+            aria-busy={isSealing}
+            className="flex items-center gap-1 px-3 py-1 rounded bg-blue-600 hover:bg-blue-700 text-white font-medium text-xs shadow-xs transition-colors disabled:opacity-50"
           >
-            <Lock className="w-3.5 h-3.5" />
+            {isSealing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Lock className="w-3.5 h-3.5" />}
             <span>{isSealing ? 'Sealing...' : 'Seal buffer'}</span>
           </button>
         </div>
@@ -543,38 +671,8 @@ export const App: React.FC = () => {
         onNotify={addToast}
       />
 
-      {/* 5. Non-blocking Toast Notifications */}
-      {toasts.length > 0 && (
-        <div className="fixed bottom-12 right-5 z-50 flex flex-col gap-2 max-w-sm">
-          {toasts.map(toast => (
-            <div
-              key={toast.id}
-              role="status"
-              className={`flex items-center justify-between gap-2.5 px-3 py-2 rounded-md border shadow-md text-xs ${
-                toast.type === 'success'
-                  ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
-                  : 'bg-red-50 border-red-300 text-red-900'
-              }`}
-            >
-              <div className="flex items-center gap-2 min-w-0">
-                {toast.type === 'success' ? (
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                ) : (
-                  <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
-                )}
-                <span className="truncate">{toast.message}</span>
-              </div>
-              <button
-                onClick={() => setToasts(prev => prev.filter(t => t.id !== toast.id))}
-                aria-label="Dismiss notification"
-                className="text-slate-400 hover:text-slate-700 shrink-0"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          ))}
-        </div>
-      )}
+      {/* 5. Non-blocking Toast Notification Queue (max 3 visible, auto-dismiss in 4s) */}
+      <ToastContainer toasts={toasts} onDismiss={dismissToast} />
     </div>
   );
 };

@@ -1,7 +1,7 @@
 # GarudaSense — QA & Verification Test Report
 
-**Timestamp:** 2026-11-29T10:50:00+05:30  
-**Test Suites Executed:** `npm run build`, `python -m pytest -v`, `tests/verify_full_stack.py`, `POST /api/v1/demo/reset`, `tests/verify_video_replay.py`, Hostile Input Matrix, Chromium Headless UI/Map QA (`1280×720` & `1920×1080`)  
+**Timestamp:** 2026-11-29T10:50:00+05:30
+**Test Suites Executed:** `npm run build`, `python -m pytest -v`, `tests/verify_full_stack.py`, `POST /api/v1/demo/reset`, `tests/verify_video_replay.py`, Hostile Input Matrix, Chromium Headless UI/Map QA (`1280×720` & `1920×1080`)
 **Overall Verdict:** **PASS** (`53/53` pytest, `10/10` full-stack, `4/4` replay clips, `4/4` hostile rejections, `0` browser console/page/network errors)
 
 ---
@@ -93,3 +93,21 @@ Inspected via headless Chromium browser subagent against live `uvicorn` (note: s
 ## 7. Pipeline CPU Throughput (`show_flow_overlay=True`)
 
 - `VisDrone-val-uav0000086_00000_v.avi` (400 frames, `edgefirst-yolov8s-openvino-int8-cpu`, Farneback flow overlay enabled): **26.72 FPS** (`14.971s`).
+
+## 8. Release candidate rehearsal
+
+A fresh local gateway used a temporary SQLite database and evidence directory. The frontend built successfully. The live API verifier passed 10/10 checks, and the preflight passed 6/6. The exercise submitted known test coordinates and verified backend projection. Resetting the demo before the uncalibrated replay cleared the injected pose. Four bundled clips and a separately uploaded MP4 streamed in both modes. Each replay verified an intact bundle and rejected a one-byte change.
+
+| Source | With video (kB/s) | Telemetry only (kB/s) |
+|---|---:|---:|
+| Surveillance sample 1 | 215.21 | 11.30 |
+| Surveillance sample 2 | 203.91 | 11.29 |
+| VisDrone court | 1,009.01 | 12.21 |
+| VisDrone road | 685.45 | 12.85 |
+| Uploaded surveillance MP4 | 215.13 | 11.92 |
+
+All six sealed bundles reverified after restarting the gateway against the same database and vault. The mission after-action report downloaded as a PDF. This was a local rehearsal with test coordinates and prerecorded footage. Live drone calibration, agency dispatch integration and hosted deployment remain unverified. The non-root Docker smoke check is wired into CI. A local Docker runtime was unavailable for this rehearsal.
+
+## 9. Linux container smoke check
+
+Built the current Dockerfile on Docker Engine 28.3.3 in a dedicated WSL 2 Linux distribution. The resulting Linux amd64 image used CPU-only PyTorch wheels. The smoke check passed non-root startup (UID 100), operator-authenticated evidence sealing, upload and replay, and restart with the original named data volume. Verification compared the persisted bundle's SHA-256 to the digest returned by the original seal. CI calls the same script. [Container smoke script](../scripts/smoke_container.sh)

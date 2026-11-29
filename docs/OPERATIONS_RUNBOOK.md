@@ -24,6 +24,15 @@ python -m uvicorn backend.app:app --host 127.0.0.1 --port 8000
 docker compose up -d --build
 ```
 
+Use a dedicated data volume for each pilot environment. Keep the bundled media read-only and allow the non-root gateway to write to the upload, audit log and data directories. The CI container smoke check uploads a bundled clip, seals a bundle, restarts the image and verifies the bundle's SHA-256 with the same data volume. A passing workflow for an earlier commit does not validate a newer local image.
+
+To run the same smoke check locally from Bash with Docker, curl and Python 3 available:
+
+```bash
+docker build -t garudasense:ci .
+bash scripts/smoke_container.sh garudasense:ci
+```
+
 ---
 
 ## 2. Health & Observability Endpoints
