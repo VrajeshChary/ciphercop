@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Map,
   NavigationControl,
@@ -8,9 +8,6 @@ import {
   type GeoJSONSource
 } from 'maplibre-gl';
 import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
-import 'maplibre-gl/dist/maplibre-gl.css';
-
-setWorkerUrl(maplibreWorkerUrl);
 import type { LiveTelemetryFrame } from '../types';
 import {
   CALIBRATED_RESPONDER_UNITS,
@@ -22,7 +19,13 @@ import {
 import {
   Navigation,
   Crosshair,
+  AlertTriangle,
 } from 'lucide-react';
+
+setWorkerUrl(maplibreWorkerUrl);
+
+const EMPTY_TARGETS: LiveTelemetryFrame['targets'] = [];
+const DEFAULT_CENTER: [number, number] = [78.4645, 17.4200];
 
 interface Props {
   currentFrame: LiveTelemetryFrame | null;
@@ -33,17 +36,15 @@ export const GeospatialMap: React.FC<Props> = ({ currentFrame }) => {
   const mapRef = useRef<Map | null>(null);
   const droneMarkerRef = useRef<Marker | null>(null);
   const lastMapUpdateRef = useRef<number>(0);
+  const trailingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const latestFrameRef = useRef<LiveTelemetryFrame | null>(currentFrame);
   const [mapLoaded, setMapLoaded] = useState(false);
+  const [mapError, setMapError] = useState<string | null>(null);
 
   const drone = currentFrame?.drone ?? null;
   const fov = currentFrame?.fov_polygon ?? null;
-  const targets = currentFrame?.targets || [];
+  const targets = useMemo(() => currentFrame?.targets ?? EMPTY_TARGETS, [currentFrame?.targets]);
   const crowd = currentFrame?.crowd;
-
-  const defaultCenter: [number, number] = [
-    drone?.lon ?? 78.4710,
-    drone?.lat ?? 17.4215
-  ];
 
   // 1. Initialize 100% Offline MapLibre GL Vector Map (Zero external tile/glyph requests)
   useEffect(() => {
@@ -119,25 +120,50 @@ export const GeospatialMap: React.FC<Props> = ({ currentFrame }) => {
       ],
     };
 
-    const map = new Map({
-      container: mapContainerRef.current,
-      style: offlineTacticalStyle,
-      center: defaultCenter,
-      zoom: 14.1,
-      pitch: 28,
-      bearing: 0,
-      attributionControl: false,
-    });
+    const initialFrame = latestFrameRef.current;
+    const initCenter: [number, number] = initialFrame?.drone
+      ? [initialFrame.drone.lon, initialFrame.drone.lat]
+      : DEFAULT_CENTER;
 
+    let map: Map;
+    try {
+      map = new Map({
+        container: mapContainerRef.current,
+        style: offlineTacticalStyle,
+        center: initCenter,
+        zoom: 13.2,
+        pitch: 28,
+        bearing: 0,
+        attributionControl: false,
+      });
+    } catch (err: any) {
+      const msg = err?.message || 'WebGL context could not be initialized for offline vector map.';
+      queueMicrotask(() => setMapError(msg));
+      return;
+    }
+
+    mapRef.current = map;
     map.addControl(new NavigationControl({ showCompass: true, showZoom: true }), 'top-right');
 
+    map.on('error', (evt) => {
+      const msg = evt?.error?.message;
+      if (msg) {
+        setMapError(msg);
+      }
+    });
+
     map.on('load', () => {
+      const frame = latestFrameRef.current;
+      const initFov = frame?.fov_polygon ?? null;
+      const initTargets = frame?.targets ?? EMPTY_TARGETS;
+      const initDrone = frame?.drone ?? null;
+
       // 1. FOV Polygon Layer
       map.addSource('fov-source', {
         type: 'geojson',
         data: {
           type: 'FeatureCollection',
-          features: fov ? [fov] : []
+          features: initFov ? [initFov] : []
         }
       });
 
@@ -167,7 +193,7 @@ export const GeospatialMap: React.FC<Props> = ({ currentFrame }) => {
         type: 'geojson',
         data: {
           type: 'FeatureCollection',
-          features: targets
+          features: initTargets
         }
       });
 
@@ -188,7 +214,7 @@ export const GeospatialMap: React.FC<Props> = ({ currentFrame }) => {
         type: 'geojson',
         data: {
           type: 'FeatureCollection',
-          features: currentFrame?.dispatch_route?.route_feature ? [currentFrame.dispatch_route.route_feature] : []
+          features: frame?.dispatch_route?.route_feature ? [frame.dispatch_route.route_feature] : []
         }
       });
 
@@ -222,7 +248,7 @@ export const GeospatialMap: React.FC<Props> = ({ currentFrame }) => {
             </div>
           `;
         }
-        new Marker({ element: lmEl, anchor: 'center' })
+        new Marker({ element: lmEl, anchor: lm.role === 'hub' ? 'left' : 'center' })
           .setLngLat(lm.coordinates)
           .addTo(map);
       });
@@ -249,7 +275,7 @@ export const GeospatialMap: React.FC<Props> = ({ currentFrame }) => {
       el.className = 'drone-marker flex items-center justify-center';
       el.style.width = '36px';
       el.style.height = '36px';
-      el.style.display = drone ? 'flex' : 'none';
+      el.style.display = initDrone ? 'flex' : 'none';
       el.innerHTML = `
         <div style="background: #2563eb; width: 32px; height: 32px; border-radius: 50%; border: 3px solid white; box-shadow: 0 2px 8px rgba(0,0,0,0.45); display: flex; align-items: center; justify-content: center; position: relative;">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="transform: rotate(0deg); transition: transform 0.2s;">
@@ -259,24 +285,60 @@ export const GeospatialMap: React.FC<Props> = ({ currentFrame }) => {
       `;
 
       const marker = new Marker({ element: el })
-        .setLngLat(defaultCenter)
+        .setLngLat(initCenter)
         .addTo(map);
 
       droneMarkerRef.current = marker;
-      mapRef.current = map;
       setMapLoaded(true);
     });
 
     return () => {
+      if (trailingTimerRef.current) {
+        clearTimeout(trailingTimerRef.current);
+        trailingTimerRef.current = null;
+      }
       map.remove();
       mapRef.current = null;
+      droneMarkerRef.current = null;
     };
   }, []);
 
-  // 2. Dynamically update layers when telemetry updates
+  // 2. Dynamically update layers when telemetry updates (throttled with trailing flush)
   useEffect(() => {
+    latestFrameRef.current = currentFrame;
     const map = mapRef.current;
     if (!map || !mapLoaded) return;
+
+    const applyLayerSources = () => {
+      const latest = latestFrameRef.current;
+      if (!map.isStyleLoaded()) return;
+
+      const latestFov = latest?.fov_polygon ?? null;
+      const latestTargets = latest?.targets ?? EMPTY_TARGETS;
+      const fovSource = map.getSource('fov-source') as GeoJSONSource | undefined;
+      if (fovSource) {
+        fovSource.setData({
+          type: 'FeatureCollection',
+          features: latestFov ? [latestFov] : []
+        });
+      }
+
+      const targetSource = map.getSource('targets-source') as GeoJSONSource | undefined;
+      if (targetSource) {
+        targetSource.setData({
+          type: 'FeatureCollection',
+          features: latestTargets
+        });
+      }
+
+      const routeSource = map.getSource('dispatch-route-source') as GeoJSONSource | undefined;
+      if (routeSource) {
+        routeSource.setData({
+          type: 'FeatureCollection',
+          features: latest?.dispatch_route?.route_feature ? [latest.dispatch_route.route_feature] : []
+        });
+      }
+    };
 
     // Smoothly update UAV marker position, visibility, and heading at full frame rate
     if (droneMarkerRef.current) {
@@ -295,40 +357,22 @@ export const GeospatialMap: React.FC<Props> = ({ currentFrame }) => {
 
     if (!map.isStyleLoaded()) return;
 
-    // Throttle WebGL polygon source re-tessellation to ~4 Hz to eliminate polygon flickering
     const now = Date.now();
-    if (now - lastMapUpdateRef.current < 250) {
-      return;
+    const elapsed = now - lastMapUpdateRef.current;
+    if (elapsed >= 250) {
+      if (trailingTimerRef.current) {
+        clearTimeout(trailingTimerRef.current);
+        trailingTimerRef.current = null;
+      }
+      lastMapUpdateRef.current = now;
+      applyLayerSources();
+    } else if (!trailingTimerRef.current) {
+      trailingTimerRef.current = setTimeout(() => {
+        trailingTimerRef.current = null;
+        lastMapUpdateRef.current = Date.now();
+        applyLayerSources();
+      }, 250 - elapsed);
     }
-    lastMapUpdateRef.current = now;
-
-    // Update FOV polygon
-    const fovSource = map.getSource('fov-source') as GeoJSONSource;
-    if (fovSource) {
-      fovSource.setData({
-        type: 'FeatureCollection',
-        features: fov ? [fov] : []
-      });
-    }
-
-    // Update Targets points
-    const targetSource = map.getSource('targets-source') as GeoJSONSource;
-    if (targetSource) {
-      targetSource.setData({
-        type: 'FeatureCollection',
-        features: targets
-      });
-    }
-
-    // Update Responding Unit Dispatch Route
-    const routeSource = map.getSource('dispatch-route-source') as GeoJSONSource;
-    if (routeSource) {
-      routeSource.setData({
-        type: 'FeatureCollection',
-        features: currentFrame?.dispatch_route?.route_feature ? [currentFrame.dispatch_route.route_feature] : []
-      });
-    }
-
   }, [currentFrame, mapLoaded, fov, targets, drone, crowd]);
 
   const handleCenterUav = () => {
@@ -342,8 +386,8 @@ export const GeospatialMap: React.FC<Props> = ({ currentFrame }) => {
       });
     } else {
       mapRef.current.flyTo({
-        center: [78.4710, 17.4215],
-        zoom: 14.1,
+        center: DEFAULT_CENTER,
+        zoom: 13.2,
         bearing: 0,
         speed: 1.2
       });
@@ -351,24 +395,27 @@ export const GeospatialMap: React.FC<Props> = ({ currentFrame }) => {
   };
 
   return (
-    <div className="card-panel overflow-hidden flex flex-col h-full min-h-[400px]">
+    <div className="card-panel overflow-hidden flex flex-col h-full min-h-[420px]">
       {/* Top Map Header */}
-      <div className="px-4 py-2.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 text-xs bg-white select-none">
-        <div className="flex items-center gap-2">
-          <Navigation className="w-4 h-4 text-blue-600" />
-          <span className="font-semibold text-slate-800">MapLibre GL Tactical GIS Radar</span>
-          <span className="px-2 py-0.5 rounded text-[11px] font-medium bg-slate-100 text-slate-700 border border-slate-200">
+      <div className="px-3 py-2 border-b border-slate-200 flex items-center justify-between gap-2 text-xs bg-white select-none whitespace-nowrap">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <Navigation className="w-4 h-4 text-blue-600 shrink-0" />
+          <span className="font-semibold text-slate-800 truncate">MapLibre GL Tactical GIS</span>
+          <span className="hidden xl:inline-block px-2 py-0.5 rounded text-[11px] font-medium bg-slate-100 text-slate-700 border border-slate-200">
             Offline Vector · WGS84 Homography
+          </span>
+          <span className="xl:hidden px-1.5 py-0.5 rounded text-[10px] font-medium bg-slate-100 text-slate-700 border border-slate-200">
+            Offline WGS84
           </span>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2 shrink-0">
           <div className="text-[11px] text-slate-600 measured">
             {drone?.lat?.toFixed(5) ?? '—'}° N, {drone?.lon?.toFixed(5) ?? '—'}° E
           </div>
           <button
             onClick={handleCenterUav}
-            className="flex items-center gap-1 px-2.5 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium text-xs border border-slate-200 transition-colors"
+            className="flex items-center gap-1 px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium text-xs border border-slate-200 transition-colors"
             title="Recenter Map on UAV"
           >
             <Crosshair className="w-3.5 h-3.5 text-blue-600" />
@@ -378,11 +425,19 @@ export const GeospatialMap: React.FC<Props> = ({ currentFrame }) => {
       </div>
 
       {/* MapLibre Canvas Container — Always rendered offline */}
-      <div className="relative flex-1 w-full min-h-[340px] bg-[#0b1220]">
+      <div className="relative flex-1 w-full min-h-[360px] bg-[#0b1220]">
         <div ref={mapContainerRef} className="absolute inset-0 w-full h-full" />
 
+        {mapError && (
+          <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-slate-900/95 text-slate-200 p-4 text-center gap-2">
+            <AlertTriangle className="w-6 h-6 text-amber-400" />
+            <div className="text-xs font-semibold">Offline Vector Renderer Fallback</div>
+            <div className="text-[11px] text-slate-400 max-w-sm">{mapError}</div>
+          </div>
+        )}
+
         {/* Non-blocking corner badge when UAV GPS telemetry has not arrived yet */}
-        {!drone && (
+        {!drone && !mapError && (
           <div className="absolute top-3 left-3 z-10 px-3 py-1.5 rounded-md bg-slate-900/90 border border-sky-500/40 text-sky-200 text-[11px] font-medium shadow-md backdrop-blur-xs select-none">
             Awaiting UAV GPS Sync — Click Handover or Send Telemetry
           </div>

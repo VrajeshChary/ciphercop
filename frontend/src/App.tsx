@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   LiveTelemetryFrame,
   HitlAlert,
@@ -47,7 +47,7 @@ export const App: React.FC = () => {
 
   const wsRef = useRef<WebSocket | null>(null);
   // 1. Fetch initial state
-  const loadInitialData = async () => {
+  const loadInitialData = useCallback(async () => {
     try {
       const [wRes, aRes, eRes] = await Promise.all([
         fetch(`/api/v1/missions/${missionId}/watchlist`),
@@ -72,10 +72,32 @@ export const App: React.FC = () => {
     } catch (err: any) {
       console.warn('[InitialLoad] Notice:', err);
     }
-  };
+  }, [missionId]);
 
   useEffect(() => {
-    loadInitialData();
+    let active = true;
+    Promise.all([
+      fetch(`/api/v1/missions/${missionId}/watchlist`),
+      fetch(`/api/v1/missions/${missionId}/alerts`),
+      fetch(`/api/v1/evidence/list`)
+    ])
+      .then(async ([wRes, aRes, eRes]) => {
+        if (!active) return;
+        if (wRes.ok) setWatchlist(await wRes.json());
+        if (aRes.ok) setAlerts(await aRes.json());
+        if (eRes.ok) {
+          const eData = await eRes.json();
+          if (Array.isArray(eData) && eData.length > 0) {
+            setSealedEvidence(eData[eData.length - 1]);
+          }
+        }
+      })
+      .catch((err: any) => {
+        console.warn('[InitialLoad] Notice:', err);
+      });
+    return () => {
+      active = false;
+    };
   }, [missionId]);
 
   // 2. Setup WebSocket Live Stream
@@ -235,10 +257,21 @@ export const App: React.FC = () => {
       });
       if (res.ok) {
         const data = await res.json();
-        setWatchlist(prev => [...prev, data.target]);
-      } else throw new Error();
-    } catch {
-      setConnectionError('Could not register this entry.');
+        setWatchlist(prev => {
+          const filtered = prev.filter(item => item.target_id !== data.target.target_id);
+          return [...filtered, data.target];
+        });
+        addToast('success', `Registered lookout target ${data.target.target_id}`);
+      } else {
+        const err = await res.json().catch(() => ({}));
+        const detail = typeof err.detail === 'string' ? err.detail : `Upload rejected (HTTP ${res.status})`;
+        throw new Error(detail);
+      }
+    } catch (e: any) {
+      const msg = e?.message || 'Could not register this entry.';
+      setConnectionError(msg);
+      addToast('error', msg);
+      throw new Error(msg);
     }
   };
 
@@ -325,7 +358,6 @@ export const App: React.FC = () => {
         lowBwMode={lowBwMode}
         onToggleLowBw={handleToggleLowBw}
         onOpenSealModal={handleSealBuffer}
-        onOpenTamperModal={() => setIsTamperModalOpen(true)}
         activeTab={activeTab}
         onSelectTab={setActiveTab}
         pendingAlertsCount={pendingAlertsCount}
@@ -364,7 +396,7 @@ export const App: React.FC = () => {
               </div>
 
               {/* Right Column (50%): Real MapLibre GL Tactical GIS Map */}
-              <div className="min-h-[400px] min-w-0">
+              <div className="min-h-[420px] min-w-0">
                 <ErrorBoundary panelName="Geospatial Radar">
                   <GeospatialMap currentFrame={currentFrame} />
                 </ErrorBoundary>

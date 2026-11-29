@@ -28,11 +28,11 @@ class QualityGateResult:
 
     def to_dict(self) -> Dict:
         if self.crop_quality_passed:
-            status = "Facial Recognition Active (Gimbal Pitch <= 45°)"
-            modality = "FRT-Ready Crop + HSV Torso Re-ID"
+            status = "Face Quality Gate Passed (Gimbal Pitch <= 45°)"
+            modality = "Face Quality Gate Passed -> HSV Torso Re-ID"
             allow = True
         else:
-            status = f"Facial Recognition Suppressed: {self.reason}"
+            status = f"Face Quality Gate Suppressed FRT: {self.reason}"
             modality = "FRT Suppressed -> HSV Torso Re-ID"
             allow = False
         return {

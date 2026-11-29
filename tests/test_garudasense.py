@@ -1058,4 +1058,33 @@ def test_cap_v12_maoc_agencies_and_red_crush_auto_recommend():
     client.post("/api/v1/demo/reset")
 
 
+def test_telemetry_preserves_yaw_and_truth_in_ai_labels():
+    client.post("/api/v1/demo/reset")
+    res = client.post("/api/v1/telemetry", json={
+        "mission_id": "M-HYD-2026-01",
+        "frame_seq": 10,
+        "lat": 17.4239,
+        "lon": 78.4738,
+        "alt_m": 50.0,
+        "pitch_deg": -30.0,
+        "yaw_deg": 247.5,
+        "timestamp": 2000.0,
+    })
+    assert res.status_code == 200
+    latest = client.get("/api/v1/telemetry/latest").json()
+    assert latest["drone"]["yaw_deg"] == 247.5
+    qg = latest["quality_gate"]
+    assert "HSV Torso Re-ID" in qg["active_modality"]
+    assert "ArcFace" not in qg["active_modality"] and "OSNet" not in qg["active_modality"]
+    checker = np.zeros((80, 80, 3), dtype=np.uint8)
+    checker[::2, ::2] = 255
+    checker[1::2, 1::2] = 255
+    qg_pass = evaluate_face_quality_gate(checker, pitch_deg=-30.0).to_dict()
+    assert qg_pass["allow_frt"] is True
+    assert "Face Quality Gate" in qg_pass["status_pill"]
+    assert "HSV Torso Re-ID" in qg_pass["active_modality"]
+    client.post("/api/v1/demo/reset")
+
+
+
 

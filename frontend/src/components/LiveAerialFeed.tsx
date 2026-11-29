@@ -52,7 +52,7 @@ export const LiveAerialFeed: React.FC<Props> = ({
         <div className="relative bg-slate-100 flex items-center justify-center overflow-hidden min-h-[280px]">
           {isLowBw ? (
             /* Low-Bandwidth Mode Explanatory Card */
-            <div className="w-full h-full flex flex-col items-center justify-center p-8 text-center bg-amber-50/40">
+            <div className="w-full min-h-[280px] flex flex-col items-center justify-center p-8 text-center bg-amber-50/40">
               <div className="p-3 rounded-full bg-amber-100 text-amber-700 mb-3 border border-amber-200">
                 <WifiOff className="w-6 h-6" />
               </div>
@@ -113,12 +113,12 @@ export const LiveAerialFeed: React.FC<Props> = ({
             <span className={`w-2 h-2 rounded-full ${isPassed ? 'bg-emerald-500' : 'bg-amber-500'}`} />
             <span className="font-semibold text-slate-900">
               {isPassed
-                ? `Facial Recognition Active (Gimbal Pitch ${telemetry?.pitch_deg != null ? Math.abs(telemetry.pitch_deg).toFixed(1) : '35.0'}° <= 45°)`
-                : (qualityGate?.status_pill ?? `Facial Recognition Suppressed: ${qualityGate?.reason ?? 'Steep Pitch (> 45°)'}`)
+                ? `Face Quality Gate Passed (Gimbal Pitch ${telemetry?.pitch_deg != null ? Math.abs(telemetry.pitch_deg).toFixed(1) : '35.0'}° <= 45°)`
+                : (qualityGate?.status_pill ?? `Face Quality Gate Suppressed FRT: ${qualityGate?.reason ?? 'Steep Pitch (> 45°)'}`)
               }
             </span>
             <span className="text-[11px] text-slate-500 measured">
-              Pitch: {telemetry?.pitch_deg?.toFixed(1) ?? '—'}° · Face px: {qualityGate?.crop_dimensions ? Math.min(qualityGate.crop_dimensions[0], qualityGate.crop_dimensions[1]) : '—'}
+              Pitch: {telemetry?.pitch_deg?.toFixed(1) ?? '—'}° · Crop px: {qualityGate?.crop_dimensions ? Math.min(qualityGate.crop_dimensions[0], qualityGate.crop_dimensions[1]) : '—'}
             </span>
           </div>
           <div className="flex items-center gap-2 shrink-0">
@@ -127,7 +127,7 @@ export const LiveAerialFeed: React.FC<Props> = ({
                 ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
                 : 'bg-amber-100 text-amber-800 border-amber-300'
             }`}>
-              {isPassed ? 'FRT-Ready Crop + HSV Torso Re-ID' : 'FRT Suppressed -> HSV Torso Re-ID'}
+              {isPassed ? 'Face Quality Gate Passed -> HSV Torso Re-ID' : 'FRT Suppressed -> HSV Torso Re-ID'}
             </span>
             <span className={`flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold border ${
               isCrush
@@ -151,7 +151,7 @@ export const LiveAerialFeed: React.FC<Props> = ({
 
         <p className="text-[11px] text-slate-600 leading-relaxed">
           {isPassed
-            ? 'Camera angle and resolution meet statutory criteria (FRT-Ready Crop >=40px, Laplacian >=65, pitch <=45°). Active matching uses 16x8 upper/lower HSV torso histograms + L2 cosine & Bhattacharyya similarity.'
+            ? 'Camera angle and resolution pass Face Quality Gate criteria (>=40px crop, Laplacian >=65, pitch <=45°). Active matching runs deterministic 16x8 upper/lower HSV torso histograms + L2 cosine & Bhattacharyya similarity.'
             : 'High downward oblique angle, blur, or low resolution prevents reliable facial geometry. FRT suppressed; system uses deterministic 16x8 HSV torso Re-ID and color profiling to prevent false matches.'
           } · Detector: {crowd?.detector_backend ?? '—'} (#{crowd?.source_frame ?? '—'})
         </p>

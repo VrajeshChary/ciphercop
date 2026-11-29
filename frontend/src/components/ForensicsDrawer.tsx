@@ -174,9 +174,11 @@ export const ForensicsDrawer: React.FC<Props> = ({
   const [bagType, setBagType] = useState('');
   const [firRef, setFirRef] = useState('');
   const [targetPhoto, setTargetPhoto] = useState<File | null>(null);
+  const [targetError, setTargetError] = useState<string | null>(null);
 
   const handleCreateTarget = async (e: React.FormEvent) => {
     e.preventDefault();
+    setTargetError(null);
     const fd = new FormData();
     fd.append('target_id', targetId || `TRK-0${watchlist.length + 1}`);
     fd.append('target_name', targetName);
@@ -187,11 +189,15 @@ export const ForensicsDrawer: React.FC<Props> = ({
     if (targetPhoto) {
       fd.append('file', targetPhoto);
     }
-    await onAddTarget(fd);
-    setShowAddModal(false);
-    setTargetId('');
-    setTargetName('');
-    setTargetPhoto(null);
+    try {
+      await onAddTarget(fd);
+      setShowAddModal(false);
+      setTargetId('');
+      setTargetName('');
+      setTargetPhoto(null);
+    } catch (err: any) {
+      setTargetError(err?.message || 'Could not register this entry.');
+    }
   };
 
   const pendingCount = alerts.filter(a => a.status === 'PENDING_CONFIRMATION').length;
@@ -723,7 +729,7 @@ export const ForensicsDrawer: React.FC<Props> = ({
               </div>
 
               <div>
-                <label className="block text-[var(--color-muted)] mb-1">Photo / Mugshot (EXIF automatically sanitized)</label>
+                <label className="block text-[var(--color-muted)] mb-1">Reference Crop (HSV histogram extracted in RAM; image not stored)</label>
                 <input
                   type="file"
                   accept="image/jpeg,image/png"
@@ -731,6 +737,12 @@ export const ForensicsDrawer: React.FC<Props> = ({
                   className="w-full text-xs text-[var(--color-muted)] file:mr-2 file:py-1 file:px-3 file:rounded-[var(--radius-pill)] file:border-0 file:text-xs file:bg-[var(--color-paper-3)] file:text-[var(--color-ink-2)] cursor-pointer"
                 />
               </div>
+
+              {targetError && (
+                <div className="p-2.5 rounded bg-red-50 border border-red-200 text-red-800 text-[11px]">
+                  {targetError}
+                </div>
+              )}
 
               <div className="flex items-center justify-end gap-2 pt-3 border-t border-[var(--color-rule)]">
                 <button

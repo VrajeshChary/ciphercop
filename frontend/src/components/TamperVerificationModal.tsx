@@ -2,15 +2,10 @@ import React, { useState } from 'react';
 import {
   Shield,
   ShieldCheck,
-  ShieldAlert,
-  Upload,
   CheckCircle2,
   XCircle,
-  FileCode,
   Terminal,
-  RefreshCw,
   X,
-  FileText,
   Loader2
 } from 'lucide-react';
 import { SealedCertificate } from '../types';

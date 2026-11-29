@@ -1,7 +1,6 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   Shield,
-  Radio,
   Wifi,
   WifiOff,
   Lock,
@@ -11,7 +10,6 @@ import {
   Video,
   Upload,
   Layers,
-  ChevronDown,
   Activity
 } from 'lucide-react';
 
@@ -30,7 +28,6 @@ interface Props {
   lowBwMode: boolean;
   onToggleLowBw: () => void;
   onOpenSealModal: () => void;
-  onOpenTamperModal: () => void;
   activeTab: 'operations' | 'alerts' | 'vault' | 'watchlist';
   onSelectTab: (tab: 'operations' | 'alerts' | 'vault' | 'watchlist') => void;
   pendingAlertsCount: number;
@@ -49,7 +46,6 @@ export const TopCommandBar: React.FC<Props> = ({
   lowBwMode,
   onToggleLowBw,
   onOpenSealModal,
-  onOpenTamperModal,
   activeTab,
   onSelectTab,
   pendingAlertsCount,
@@ -70,7 +66,7 @@ export const TopCommandBar: React.FC<Props> = ({
   const [showShortcutLegend, setShowShortcutLegend] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const handleToggleFlowOverlay = async () => {
+  const handleToggleFlowOverlay = useCallback(async () => {
     try {
       const res = await fetch('/api/v1/media/flow_overlay', { method: 'POST' });
       if (res.ok) {
@@ -80,9 +76,9 @@ export const TopCommandBar: React.FC<Props> = ({
     } catch {
       // ignore
     }
-  };
+  }, []);
 
-  const handleVisionModeChange = async (mode: 'rgb' | 'low_light_clahe' | 'thermal_lut') => {
+  const handleVisionModeChange = useCallback(async (mode: 'rgb' | 'low_light_clahe' | 'thermal_lut') => {
     setVisionMode(mode);
     try {
       const fd = new FormData();
@@ -91,9 +87,9 @@ export const TopCommandBar: React.FC<Props> = ({
     } catch {
       // ignore
     }
-  };
+  }, []);
 
-  const handleToggleGeofence = async () => {
+  const handleToggleGeofence = useCallback(async () => {
     try {
       const res = await fetch('/api/v1/media/geofence', { method: 'POST' });
       if (res.ok) {
@@ -103,10 +99,10 @@ export const TopCommandBar: React.FC<Props> = ({
     } catch {
       // ignore
     }
-  };
+  }, []);
 
   // Fetch media sources
-  const fetchSources = async () => {
+  const fetchSources = useCallback(async () => {
     try {
       const res = await fetch('/api/v1/media/sources');
       if (res.ok) {
@@ -118,10 +114,24 @@ export const TopCommandBar: React.FC<Props> = ({
     } catch {
       // ignore
     }
-  };
+  }, []);
 
   useEffect(() => {
-    fetchSources();
+    let active = true;
+    fetch('/api/v1/media/sources')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || !Array.isArray(data)) return;
+        setSources(data);
+        const current = data.find((s: MediaSource) => s.is_active);
+        if (current) setActiveSource(current.filename);
+      })
+      .catch(() => {
+        // ignore
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -149,7 +159,7 @@ export const TopCommandBar: React.FC<Props> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [visionMode, onToggleLowBw, onResetDemo]);
+  }, [visionMode, onToggleLowBw, onResetDemo, handleToggleFlowOverlay, handleToggleGeofence, handleVisionModeChange]);
 
   const handleSelectLiveSource = async (liveTarget: string) => {
     setSourceError('');
@@ -233,30 +243,30 @@ export const TopCommandBar: React.FC<Props> = ({
   return (
     <header className="bg-white border-b border-slate-200 select-none sticky top-0 z-40">
       {/* 1. Slim 3-Cluster Top Command Bar */}
-      <div className="px-4 py-2 flex items-center justify-between gap-2 border-b border-slate-100 text-xs overflow-x-auto">
+      <div className="px-3 py-1.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 border-b border-slate-100 text-xs">
         {/* LEFT CLUSTER: Mission & Source */}
-        <div className="flex items-center gap-2 pr-2.5 border-r border-slate-200/80 shrink-0">
-          <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 pr-2 border-r border-slate-200/80 shrink-0">
+          <div className="flex items-center gap-1.5">
             <div className="w-7 h-7 rounded-md bg-blue-600 text-white flex items-center justify-center font-bold shadow-xs">
               <Shield className="w-4 h-4" />
             </div>
             <div className="leading-tight">
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1">
                 <span className="font-semibold text-slate-900 text-xs tracking-tight">GarudaSense</span>
-                <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-blue-50 text-blue-700 border border-blue-200">
+                <span className="hidden xl:inline-block px-1.5 py-0.5 rounded text-[10px] font-medium bg-blue-50 text-blue-700 border border-blue-200">
                   {missionId}
                 </span>
               </div>
             </div>
           </div>
 
-          <div className="flex items-center gap-1 bg-slate-50 border border-slate-200 px-2 py-1 rounded-md text-[11px]">
+          <div className="flex items-center gap-1 bg-slate-50 border border-slate-200 px-1.5 py-1 rounded-md text-[11px]">
             <Video className="w-3.5 h-3.5 text-blue-600 shrink-0" />
             {sourceError && <span role="alert" className="text-red-700">{sourceError}</span>}
             <select
               value={activeSource}
               onChange={(e) => handleSelectSource(e.target.value)}
-              className="bg-transparent text-[11px] text-slate-800 font-medium focus:outline-none cursor-pointer max-w-[170px] truncate"
+              className="bg-transparent text-[11px] text-slate-800 font-medium focus:outline-none cursor-pointer max-w-[125px] xl:max-w-[170px] truncate"
             >
               {sources.map((s) => (
                 <option key={s.filename} value={s.filename}>
@@ -279,11 +289,11 @@ export const TopCommandBar: React.FC<Props> = ({
             <button
               onClick={() => fileInputRef.current?.click()}
               disabled={isUploading}
-              className="ml-1 text-blue-600 hover:text-blue-800 text-[11px] font-medium flex items-center gap-1 shrink-0"
+              className="ml-0.5 text-blue-600 hover:text-blue-800 text-[11px] font-medium flex items-center gap-1 shrink-0"
               title="Upload MP4/AVI video from disk"
             >
               <Upload className="w-3 h-3" />
-              <span>{isUploading ? '...' : 'Upload MP4'}</span>
+              <span>{isUploading ? '...' : 'Upload'}</span>
             </button>
           </div>
 
@@ -296,10 +306,10 @@ export const TopCommandBar: React.FC<Props> = ({
         </div>
 
         {/* CENTER CLUSTER: Live Tactical Toggles */}
-        <div className="flex items-center gap-1.5 pr-2.5 border-r border-slate-200/80 shrink-0">
+        <div className="flex items-center gap-1 pr-2 border-r border-slate-200/80 shrink-0">
           <button
             onClick={handleToggleFlowOverlay}
-            className={`flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] font-medium transition-colors ${
+            className={`flex items-center gap-1 px-1.5 py-1 rounded-md border text-[11px] font-medium transition-colors ${
               flowOverlayEnabled
                 ? 'bg-cyan-50 text-cyan-800 border-cyan-300'
                 : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
@@ -312,7 +322,7 @@ export const TopCommandBar: React.FC<Props> = ({
 
           <button
             onClick={handleToggleGeofence}
-            className={`flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] font-medium transition-colors ${
+            className={`flex items-center gap-1 px-1.5 py-1 rounded-md border text-[11px] font-medium transition-colors ${
               geofenceEnabled
                 ? 'bg-red-50 text-red-700 border-red-300'
                 : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
@@ -325,7 +335,7 @@ export const TopCommandBar: React.FC<Props> = ({
 
           <button
             onClick={onToggleLowBw}
-            className={`flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] font-medium transition-colors ${
+            className={`flex items-center gap-1 px-1.5 py-1 rounded-md border text-[11px] font-medium transition-colors ${
               lowBwMode
                 ? 'bg-amber-50 text-amber-800 border-amber-300'
                 : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
@@ -369,7 +379,7 @@ export const TopCommandBar: React.FC<Props> = ({
 
           <button
             onClick={() => setShowMetricsModal(true)}
-            className="flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-[11px] font-medium transition-colors"
+            className="flex items-center gap-1 px-1.5 py-1 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-[11px] font-medium transition-colors"
             title="Metrics & Benchmarks (Shortcut: M)"
           >
             <Activity className="w-3 h-3 text-blue-600" />
@@ -379,7 +389,7 @@ export const TopCommandBar: React.FC<Props> = ({
           {onResetDemo && (
             <button
               onClick={onResetDemo}
-              className="px-2 py-1 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-[11px] font-medium transition-colors"
+              className="px-1.5 py-1 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-[11px] font-medium transition-colors"
               title="1-Click Demo Reset (Shortcut: R)"
             >
               Reset (R)
@@ -479,7 +489,7 @@ export const TopCommandBar: React.FC<Props> = ({
 
       {/* Live Benchmarks & Bandwidth Savings Modal */}
       {showMetricsModal && (
-        <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="GarudaSense Live Bandwidth and VisDrone Benchmark Metrics">
           <div className="bg-white border border-slate-200 rounded-lg shadow-xl max-w-2xl w-full p-5 text-xs text-slate-800 space-y-4">
             <div className="flex items-center justify-between border-b border-slate-200 pb-2.5">
               <div className="flex items-center gap-2 font-semibold text-sm text-slate-900">
@@ -520,7 +530,7 @@ export const TopCommandBar: React.FC<Props> = ({
               <div className="p-3 rounded border border-slate-200 bg-slate-50">
                 <div className="text-[11px] text-slate-500">Automated Verification</div>
                 <div className="text-base font-semibold font-mono text-emerald-700 mt-0.5">
-                  33+ Pytest Passing
+                  53 Pytest Passing
                 </div>
                 <div className="text-[11px] text-slate-500 mt-0.5">
                   10/10 Full-Stack &amp; Replay Verified

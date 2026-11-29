@@ -16,6 +16,7 @@ npm-debug.log*
 # Runtime & Forensic Data
 backend/evidence_storage/
 backend/logs/
+backend/media/uploads/
 *.db
 *.sqlite3
 *.sqlite

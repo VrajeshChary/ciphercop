@@ -294,7 +294,11 @@ async def add_watchlist_target(
         if img is None or img.size == 0:
             return JSONResponse(
                 status_code=422,
-                content={"error": "CORRUPT_IMAGE", "detail": "Uploaded image could not be decoded."},
+                content={
+                    "error": "CORRUPT_IMAGE",
+                    "detail": "Uploaded image could not be decoded.",
+                    "timestamp_utc": datetime.now(timezone.utc).isoformat(),
+                },
             )
         color_profile = extract_color_descriptor(img)
 

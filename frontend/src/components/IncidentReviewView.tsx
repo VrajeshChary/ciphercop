@@ -7,8 +7,6 @@ import {
   MapPin,
   Clock,
   Shield,
-  Search,
-  Filter,
   CheckCircle2
 } from 'lucide-react';
 
@@ -28,7 +26,6 @@ export const IncidentReviewView: React.FC<Props> = ({ alerts, onTakeAction }) =>
   });
 
   const pendingCount = alerts.filter(a => a.status === 'PENDING_CONFIRMATION').length;
-  const confirmedCount = alerts.filter(a => a.status === 'OFFICER_CONFIRMED').length;
 
   return (
     <div className="space-y-4">

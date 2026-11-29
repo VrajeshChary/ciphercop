@@ -3,11 +3,7 @@ import { WatchlistTarget } from '../types';
 import {
   UserPlus,
   User,
-  Shield,
-  FileText,
-  Tag,
   Search,
-  CheckCircle2,
   X
 } from 'lucide-react';
 
@@ -28,9 +24,11 @@ export const WatchlistDirectoryView: React.FC<Props> = ({ watchlist, onAddTarget
   const [bagType, setBagType] = useState('');
   const [firRef, setFirRef] = useState('');
   const [targetPhoto, setTargetPhoto] = useState<File | null>(null);
+  const [submitError, setSubmitError] = useState<string | null>(null);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setSubmitError(null);
     const fd = new FormData();
     fd.append('target_id', targetId || `TRK-0${watchlist.length + 1}`);
     fd.append('target_name', targetName);
@@ -41,11 +39,15 @@ export const WatchlistDirectoryView: React.FC<Props> = ({ watchlist, onAddTarget
     if (targetPhoto) {
       fd.append('file', targetPhoto);
     }
-    await onAddTarget(fd);
-    setShowAddModal(false);
-    setTargetId('');
-    setTargetName('');
-    setTargetPhoto(null);
+    try {
+      await onAddTarget(fd);
+      setShowAddModal(false);
+      setTargetId('');
+      setTargetName('');
+      setTargetPhoto(null);
+    } catch (err: any) {
+      setSubmitError(err?.message || 'Could not register this entry.');
+    }
   };
 
   const filtered = watchlist.filter(t =>
@@ -226,7 +228,7 @@ export const WatchlistDirectoryView: React.FC<Props> = ({ watchlist, onAddTarget
               </div>
 
               <div>
-                <label className="block text-slate-700 font-medium mb-1">Photo / Mugshot (EXIF automatically sanitized)</label>
+                <label className="block text-slate-700 font-medium mb-1">Reference Crop (HSV histogram extracted in RAM; image not stored)</label>
                 <input
                   type="file"
                   accept="image/jpeg,image/png"
@@ -234,6 +236,12 @@ export const WatchlistDirectoryView: React.FC<Props> = ({ watchlist, onAddTarget
                   className="w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border file:border-slate-300 file:text-xs file:bg-slate-50 file:text-slate-700 cursor-pointer"
                 />
               </div>
+
+              {submitError && (
+                <div className="p-2.5 rounded-md bg-red-50 border border-red-200 text-red-800 text-xs">
+                  {submitError}
+                </div>
+              )}
 
               <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
                 <button

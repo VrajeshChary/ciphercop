@@ -163,8 +163,13 @@ def reset_demo_state():
         stream_state["gps_spoof_warning"] = None
         stream_state["total_frames"] = 0
         stream_state.pop("last_payload", None)
-        active_path = os.path.join(MEDIA_DIR, stream_state["active_video"])
+        active_name = os.path.basename(str(stream_state.get("active_video", "")))
+        active_path = next(
+            (os.path.join(folder, active_name) for folder in (MEDIA_DIR, UPLOADS_DIR) if os.path.isfile(os.path.join(folder, active_name))),
+            os.path.join(MEDIA_DIR, "surveillance_sample_1.mp4"),
+        )
         if os.path.isfile(active_path):
+            stream_state["active_video"] = os.path.basename(active_path)
             try:
                 cv_pipeline.open_video(active_path)
             except ValueError:

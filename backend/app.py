@@ -343,11 +343,13 @@ def ingest_telemetry_packet(packet: TelemetryPacket):
         "lon": packet.lon,
         "alt_m": packet.alt_m,
         "pitch_deg": packet.pitch_deg,
+        "yaw_deg": packet.yaw_deg,
         "timestamp": ts,
     }
     stream_state["last_valid_geospatial"] = geo
     stream_state["telemetry_status"] = "NOMINAL"
     stream_state["gps_spoof_warning"] = None
+    stream_state.pop("last_payload", None)
     raw_summary = json.dumps(packet.model_dump()).encode("utf-8")
     digest = hashlib.sha256(raw_summary).hexdigest()
     return {

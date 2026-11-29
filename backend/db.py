@@ -4,9 +4,8 @@ import sqlite3
 from contextlib import closing
 from typing import Any, Dict, List
 
-DEFAULT_DB_PATH = os.environ.get(
-    "GARUDASENSE_DB_PATH",
-    os.path.join(os.path.dirname(os.path.abspath(__file__)), "garudasense.db"),
+DEFAULT_DB_PATH = os.environ.get("GARUDASENSE_DB_PATH") or os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "garudasense.db"
 )
 
 

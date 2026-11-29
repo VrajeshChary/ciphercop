@@ -4,15 +4,11 @@ import {
   Lock,
   Download,
   ShieldCheck,
-  ShieldAlert,
   FileCheck,
   Hash,
-  FileText,
   Terminal,
   CheckCircle2,
-  XCircle,
-  RefreshCw,
-  Upload
+  XCircle
 } from 'lucide-react';
 
 interface Props {
