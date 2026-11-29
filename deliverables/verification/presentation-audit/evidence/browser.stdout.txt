@@ -1,0 +1,6 @@
+HTTPX/WebSocket E2E Verification: ALL CHECKS PASSED!
+1080p: live video and offline map rendered without horizontal overflow
+Heartbeat: real frame -> delayed -> stale with retained frame -> reconnected
+Verified real video upload, hotkeys, low-bandwidth mode, all views, eleven benchmark rows, sealing, PDF, intact and altered uploads, and reset
+720p: live video and offline map rendered without horizontal overflow
+Playwright Headless E2E Verification: ALL CHECKS PASSED!

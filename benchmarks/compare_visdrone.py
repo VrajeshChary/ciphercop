@@ -38,6 +38,7 @@ TEST_DEV_AVENUE = ("uav0000188_00000_v", 1, 120)
 FIELDS = ("frame", "track", "x", "y", "width", "height", "category", "truncation", "occlusion")
 GROUPS = ("small", "partial", "heavy", "any_occlusion", "small_occluded")
 FROZEN_BASELINES = {
+    "replay-recovery": "de85e093c4eacc00426268c6e0a563b6663c4cabad1e53b56143e90295c217e4",
     "occlusion-throughput": "349f3c2513518b9c4f9e4669a429e8dd46fbe7c17ac699bf6abfd3f6dbd424af",
     "heartbeat-release": "681263b33bec68af8b3b5631c0047be0eaafcc8ac7538c0063840adb5b22e818",
     "uhd-detail": "ed4c95c4333973f8ebca415d4c1f826955cdc15d42d9a4cd1231454e4e146280",
@@ -284,9 +285,9 @@ def main():
     parser.add_argument("--reverse-order", action="store_true", help="Reverse the before/after execution order for a paired timing repeat")
     parser.add_argument("--baseline-support", type=Path, help="Frozen aerial_support.py for the VisDrone precision baseline")
     parser.add_argument("--baseline-version", choices=FROZEN_BASELINES, default="pytorch960")
-    parser.add_argument("--baseline-weights", type=Path, default=Path("yolov8n.pt"))
+    parser.add_argument("--baseline-weights", type=Path, default=Path("models/yolov8n.pt"))
     parser.add_argument("--candidate-source", type=Path, default=Path("backend/edge_pipeline.py"))
-    parser.add_argument("--candidate-weights", type=Path, default=Path("yolov8n.pt"))
+    parser.add_argument("--candidate-weights", type=Path, default=Path("models/yolov8n.pt"))
     parser.add_argument("--candidate-backend", help="Fail if a scored frame uses another backend")
     parser.add_argument("--selection-frames", type=Path,
                         help="JSON mapping sequence names to frame numbers used for configuration selection")
@@ -336,6 +337,7 @@ def main():
                   "uhd-recovery": "visdrone-uhd-detail",
                   "heartbeat-release": "visdrone-occlusion-throughput",
                   "occlusion-throughput": "visdrone-replay-recovery",
+                  "replay-recovery": "visdrone-stable-4k",
                   "uhd-detail": "visdrone-heartbeat-release"}[args.baseline_version]
         args.output = Path("deliverables/verification") / folder
     args.output.mkdir(parents=True, exist_ok=True)
@@ -351,11 +353,12 @@ def main():
                         args.baseline_source.read_text(encoding="utf-8").splitlines(True),
                         fromfile="a/backend/edge_pipeline.py", tofile="b/backend/edge_pipeline.py")
     (args.output / "restore-baseline.patch").write_text("".join(diff), encoding="utf-8")
-    if args.baseline_version in {"visdrone-partial", "antigravity", "release", "throughput", "refinement", "crossing-precision", "intersection-precision", "uhd-recovery", "uhd-detail", "heartbeat-release", "occlusion-throughput"}:
+    if args.baseline_version in {"visdrone-partial", "antigravity", "release", "throughput", "refinement", "crossing-precision", "intersection-precision", "uhd-recovery", "uhd-detail", "heartbeat-release", "occlusion-throughput", "replay-recovery"}:
         if args.baseline_detector is None:
             parser.error(f"The {args.baseline_version} baseline requires --baseline-detector")
         frozen = args.baseline_detector.read_text(encoding="utf-8")
         accepted = {
+            "replay-recovery": {"0149bc88b739ac3aa9cca1c8d2567123688a9d733e3f3dde4df99be88aa178d8"},
             "occlusion-throughput": {"c9bd65d503fd810098c12fd8a7d03b9c9d000a6818d30409e46ec421dd50315a"},
             "heartbeat-release": {"ad69a8190d833ced91dccba7f8b4216d390d5d5e15398f143229578c143c1d10"},
             "uhd-detail": {"0b620865fc436fb89b621e874dafa51eba1973d81b7f1bbf99151ef881b1bfac"},
@@ -404,7 +407,7 @@ def main():
                     expected = "yolov8" if args.baseline_version == "pytorch960" else "yolov8-openvino-int8-cpu"
                     if args.baseline_version == "visdrone-precision":
                         expected = "visdrone-yolo11n-openvino-int8-cpu"
-                    elif args.baseline_version in {"visdrone-partial", "antigravity", "release", "throughput", "refinement", "crossing-precision", "intersection-precision", "uhd-recovery", "uhd-detail", "heartbeat-release", "occlusion-throughput"}:
+                    elif args.baseline_version in {"visdrone-partial", "antigravity", "release", "throughput", "refinement", "crossing-precision", "intersection-precision", "uhd-recovery", "uhd-detail", "heartbeat-release", "occlusion-throughput", "replay-recovery"}:
                         expected = "edgefirst-yolov8s-openvino-int8-cpu"
                 else:
                     src, weights, expected = production, args.candidate_weights, args.candidate_backend

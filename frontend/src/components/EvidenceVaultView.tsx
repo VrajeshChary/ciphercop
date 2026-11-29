@@ -26,6 +26,11 @@ interface VerificationResult {
   computed_sha256: string;
   expected_sha256: string;
   candidate_size_bytes: number;
+  tamper_details?: {
+    first_altered_byte_offset: number;
+    expected_byte_hex: string;
+    altered_byte_hex: string;
+  };
 }
 
 interface Props {
@@ -215,7 +220,7 @@ export const EvidenceVaultView: React.FC<Props> = ({
             <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 space-y-1.5">
               <div className="text-slate-500 font-medium flex items-center gap-1">
                 <Hash className="w-3.5 h-3.5 text-blue-600" />
-                <span>Raw Frame Bitstream SHA-256 Digest:</span>
+                <span>Sealed bundle SHA-256</span>
               </div>
               <div className="font-mono text-slate-900 text-[11px] bg-white p-2 rounded border border-slate-200">
                 <CopyableHash
@@ -233,12 +238,12 @@ export const EvidenceVaultView: React.FC<Props> = ({
             <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 space-y-1.5">
               <div className="text-slate-500 font-medium flex items-center gap-1">
                 <Hash className="w-3.5 h-3.5 text-emerald-600" />
-                <span>Merkle Root (SHA-256 of frame digests):</span>
+                <span>SHA-256 of concatenated frame digests</span>
               </div>
               <div className="font-mono text-slate-900 text-[11px] bg-white p-2 rounded border border-slate-200">
                 <CopyableHash
                   hash={sealedEvidence.merkle_root_sha256}
-                  label="Merkle root SHA-256"
+                  label="Frame aggregate SHA-256"
                   className="text-slate-900"
                 />
               </div>
@@ -262,7 +267,7 @@ export const EvidenceVaultView: React.FC<Props> = ({
             <div className="flex items-center justify-between">
               <div className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
                 <Terminal className="w-4 h-4 text-blue-600" />
-                <span>Cryptographic Verification & Authenticity Check</span>
+                <span>File integrity verification</span>
               </div>
               <button
                 onClick={handleVerifyOriginalDisk}
@@ -359,6 +364,12 @@ export const EvidenceVaultView: React.FC<Props> = ({
                           className={verificationResult.status === 'VERIFIED_INTACT' ? 'text-emerald-700 font-bold' : 'text-red-700 font-bold'}
                         />
                       </div>
+                      {verificationResult.tamper_details && (
+                        <div>
+                          First differing byte at offset {verificationResult.tamper_details.first_altered_byte_offset}
+                          {' '}({verificationResult.tamper_details.expected_byte_hex} → {verificationResult.tamper_details.altered_byte_hex})
+                        </div>
+                      )}
                     </div>
                   </div>
                 </div>

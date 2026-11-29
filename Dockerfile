@@ -34,7 +34,6 @@ RUN pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu 
 
 COPY backend/ ./backend/
 COPY models/ ./models/
-COPY yolov8n.pt ./
 COPY --from=frontend-builder /app/frontend/dist ./frontend/dist
 
 RUN for f in \

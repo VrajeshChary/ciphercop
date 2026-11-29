@@ -49,11 +49,14 @@ def main():
             paths.add(ROOT / name)
     if audit:
         paths = {p for p in paths if not p.is_relative_to(DELIVERABLES)}
-        paths.update((deck, audit_dir / "README.md"))
+        paths.update(path for path in audit_dir.iterdir()
+                     if path.is_file() and path.suffix in {".md", ".png", ".pdf", ".pptx"})
+        paths.update(path for path in (audit_dir / "evidence").rglob("*") if path.is_file())
     else:
         paths.discard(MANIFEST)
     for folder in (dist, report):
         paths.update(path for path in folder.rglob("*") if path.is_file())
+    paths = {p for p in paths if p.is_file()}
     digests = {}
     temporary = archive.with_suffix(".tmp")
     with ZipFile(temporary, "w", ZIP_DEFLATED, compresslevel=3) as bundle:

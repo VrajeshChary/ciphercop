@@ -112,7 +112,7 @@ if not default_video_path.is_file() and media_path.is_dir():
         default_video_path = mp4s[0]
 default_video = str(default_video_path)
 
-weights_path = str(BASE_DIR.parent / "yolov8n.pt")
+weights_path = str(BASE_DIR.parent / "models" / "yolov8n.pt")
 cv_pipeline = RealVideoCVPipeline(default_video, weights_path=weights_path)
 
 TELEMETRY_TRACK_PATH = str(BASE_DIR / "sample_hyderabad_telemetry.json")

@@ -103,6 +103,43 @@ def test_uhd_calibration_widens_only_supported_upright_boxes_below_the_width_gat
     np.testing.assert_allclose(widths, [15.04, 7, 15, 10], atol=.001)
 
 
+def test_uhd_subpixel_box_stays_visible_after_translation():
+    detector = state()
+    detector.tiled = True
+    gray = np.zeros((80, 100), np.uint8)
+    rows = np.array([[10.2, 10, 22.1, 42, .8, 0], [40.2, 10, 52.1, 42, .4, 0]], np.float32)
+    found = detector.select(rows, gray)
+    translated = found + np.array([.85, 0, .85, 0, 0, 0], np.float32)
+    widths = translated[:, 2].astype(int) - translated[:, 0].astype(int)
+    assert widths[0] >= 12 and widths[1] == 11
+
+
+def test_uhd_weak_refresh_requires_a_recent_strong_track_and_current_proposal():
+    detector = state()
+    detector.tiled = True
+    gray = np.zeros((80, 100), np.uint8)
+    strong = np.array([[10, 10, 22, 42, .65, 0]], np.float32)
+    weak = np.array([[10, 12, 20, 41, .08, 0]], np.float32)
+    assert len(detector.select(strong, gray)) == 1
+    assert len(detector.select(weak, gray)) == 1
+    assert len(detector.select(weak, gray)) == 0
+    assert len(detector.select(np.empty((0, 6), np.float32), gray)) == 0
+
+
+def test_tiled_resize_preserves_padding_and_mirrored_pixels():
+    detector = state()
+    detector.width, detector.height = 64, 64
+    frame = np.random.default_rng(5).integers(0, 256, (29, 83, 3), dtype=np.uint8)
+    for mirror in (False, True):
+        detector.mirror = mirror
+        detector.tiled = False
+        expected, geometry = detector._prepare_input(frame)
+        detector.tiled = True
+        actual, tiled_geometry = detector._prepare_input(frame)
+        assert geometry == tiled_geometry
+        np.testing.assert_array_equal(actual, expected)
+
+
 def test_cached_mask_kernels_match_the_previous_privacy_blur():
     frame = np.random.default_rng(15).integers(0, 256, (100, 100, 3), dtype=np.uint8)
     expected = frame.copy()

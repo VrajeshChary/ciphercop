@@ -1,0 +1,8 @@
+{"config": "default", "ms": 118.233, "mean": 118.356, "digest": "726dce0a10014f381ee8383241b398718d718a15c01dc670ed776d98cd828452", "threads": 6}
+{"config": "p", "ms": 118.404, "mean": 119.139, "digest": "726dce0a10014f381ee8383241b398718d718a15c01dc670ed776d98cd828452", "threads": 6}
+{"config": "nopin", "ms": 116.636, "mean": 117.226, "digest": "726dce0a10014f381ee8383241b398718d718a15c01dc670ed776d98cd828452", "threads": 6}
+{"config": "p-nopin", "ms": 120.608, "mean": 127.393, "digest": "726dce0a10014f381ee8383241b398718d718a15c01dc670ed776d98cd828452", "threads": 6}
+{"config": "throughput", "ms": 134.907, "mean": 139.601, "digest": "726dce0a10014f381ee8383241b398718d718a15c01dc670ed776d98cd828452", "threads": 6}
+{"config": "p9", "ms": 136.547, "mean": 138.868, "digest": "726dce0a10014f381ee8383241b398718d718a15c01dc670ed776d98cd828452", "threads": 6}
+{"config": "eight", "ms": 120.576, "mean": 121.373, "digest": "726dce0a10014f381ee8383241b398718d718a15c01dc670ed776d98cd828452", "threads": 6}
+{"config": "default", "ms": 124.053, "mean": 127.492, "digest": "726dce0a10014f381ee8383241b398718d718a15c01dc670ed776d98cd828452", "threads": 6}

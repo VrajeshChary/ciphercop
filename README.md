@@ -14,7 +14,31 @@ From the repository root, install Python dependencies with `python -m pip instal
 python -m uvicorn backend.app:app --host 127.0.0.1 --port 8000
 ```
 
-Open [the dashboard](http://127.0.0.1:8000) or [the API documentation](http://127.0.0.1:8000/docs). The active source directories are `backend` and `frontend`. The separate `garudasense` prototype and historical presentation files are snapshots.
+Open [the dashboard](http://127.0.0.1:8000) or [the API documentation](http://127.0.0.1:8000/docs). The active source directories are `backend/` and `frontend/`, with 1-click offline launchers at root (`LAUNCH_TGICCC_DEMO.bat` for Windows, `launch_tgiccc_demo.sh` for Linux/macOS).
+
+## Repository Layout
+
+```text
+.
+├── .github/workflows/       # CI & CD (GitHub Actions + GHCR / Railway)
+├── backend/                 # FastAPI gateway, OpenVINO CV pipeline, SQLite WAL & BSA-63 vault
+├── benchmarks/              # VisDrone benchmarking & CPU export utilities
+├── dataset/                 # Forensic calibration & integrity reference pairs
+├── deliverables/            # Executive presentation deck & TGICCC USB finale kit
+├── docs/                    # Architecture, QA, runbook & OpenAPI (openapi.json) specs
+├── frontend/                # React + TypeScript + Vite + offline MapLibre GIS console
+├── models/                  # YOLOv8n PyTorch & OpenVINO INT8 models (yolov8n.pt + IR exports)
+├── scripts/                 # Preflight check, latency profiler, deck builder & USB packager
+├── tests/                   # Automated pytest, full-stack, replay & UI verification suites
+├── Dockerfile               # Multi-stage CPU runtime container
+├── docker-compose.yml       # Persistent local container composition
+├── railway.json             # Railway deployment descriptor
+├── requirements.txt         # Pinned Python runtime & test dependencies
+├── LAUNCH_TGICCC_DEMO.bat   # Windows 1-click offline launcher
+└── launch_tgiccc_demo.sh    # Linux/macOS 1-click offline launcher
+```
+
+For the CipherCop presentation, use the [rehearsed stage runbook, updated deck and test evidence](deliverables/verification/presentation-audit/README.md).
 
 ## Video replay & Computer Vision
 
@@ -26,6 +50,8 @@ Select a bundled video or upload a clip. OpenCV decodes the selected source. On 
 
 ### VisDrone release benchmark
 
+The [eleven-clip 4K decoder stability and track recovery report](deliverables/verification/visdrone-stable-4k/README.md) records the decoder change, annotation outcomes and replay timings.
+
 The paired VisDrone benchmarks report precision, recall, CPU throughput and results for small and occluded people. [Replay throughput and visible-person recovery](deliverables/verification/visdrone-replay-recovery/README.md) · [4K occlusion and a held-out night intersection](deliverables/verification/visdrone-occlusion-throughput/README.md) · [4K second-half recall and an unseen roundabout](deliverables/verification/visdrone-heartbeat-release/README.md) · [4K detail and night throughput](deliverables/verification/visdrone-uhd-detail/README.md) · [4K person recovery and night throughput](deliverables/verification/visdrone-uhd-recovery/README.md) · [Intersection false-positive evaluation](deliverables/verification/visdrone-intersection-precision/README.md) · [Distant-person false-positive evaluation](deliverables/verification/visdrone-crossing-precision/README.md) · [Preview throughput and distant-person precision](deliverables/verification/visdrone-refinement/README.md) · [Previous throughput benchmark](deliverables/verification/visdrone-throughput/README.md) · [Release benchmark](deliverables/verification/visdrone-release/README.md)
 
 ## Evidence Vault
@@ -34,5 +60,5 @@ Select **Seal** (`POST /api/v1/evidence/seal/{mission_id}/{evidence_id}`) to per
 
 ## Verify
 
-- `python -m pytest -v` (**53 passed in the committed baseline QA**)
+- `python -m pytest -v` (**72 passed, 0 failed**)
 - With the server running: `python tests/verify_video_replay.py` and `python tests/verify_full_stack.py` (10/10 checks). Set `GARUDASENSE_EVIDENCE_DIR` before starting the server to isolate a verification run.

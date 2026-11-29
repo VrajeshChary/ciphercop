@@ -666,11 +666,11 @@ export const ForensicsDrawer: React.FC<Props> = ({
                   {/* Hash Manifest Grid */}
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-[11px] measured">
                     <div className="bg-[var(--color-paper-2)] p-2.5 rounded-[var(--radius-card)] border border-[var(--color-rule)] space-y-1">
-                      <div className="text-[var(--color-muted)] text-[10px]">Merkle Root (SHA-256 of frame digests)</div>
+                      <div className="text-[var(--color-muted)] text-[10px]">SHA-256 of concatenated frame digests</div>
                       <div className="mt-0.5">
                         <CopyableHash
                           hash={sealedEvidence.merkle_root_sha256}
-                          label="Merkle root SHA-256"
+                          label="Frame aggregate SHA-256"
                           className="text-[var(--color-cool)] font-medium"
                         />
                       </div>

@@ -74,11 +74,30 @@ class AerialPersonDetector:
     def __init__(self, model_path):
         import openvino as ov
         self._core = ov.Core()
-        self._model_path = model_path
-        self.model = self._core.compile_model(model_path, "CPU", {"PERFORMANCE_HINT": "LATENCY"})
+        self._graph = self._core.read_model(model_path)
+        self._stabilize_box_decoder(self._graph, ov.opset13)
+        self.model = self._core.compile_model(self._graph, "CPU", {"PERFORMANCE_HINT": "LATENCY"})
         self._tile_requests = None
         _, self.height, self.width, _ = self.model.input(0).shape
         self.reset()
+
+    @staticmethod
+    def _stabilize_box_decoder(graph, ops):
+        # The bundled decoder's 1x1 convolution is a weighted sum of the
+        # 16 distances. The CPU plugin can compile it into two different box
+        # decoders while keeping class scores identical.
+        for node in graph.get_ordered_ops():
+            if node.get_friendly_name() != "/model.22/dfl/conv/Conv" or node.get_type_name() != "Convolution":
+                continue
+            probabilities, weights = (port.get_source_output() for port in node.inputs())
+            if tuple(weights.get_shape()) != (1, 16, 1, 1):
+                raise ValueError("Unexpected EdgeFirst box decoder weight shape")
+            weights = ops.reshape(weights, ops.constant([1, 16, 1, 1], np.int64), False)
+            distances = ops.reduce_sum(ops.multiply(probabilities, weights), ops.constant([1], np.int64), True)
+            node.output(0).replace(distances.output(0))
+            graph.validate_nodes_and_infer_types()
+            return
+        raise ValueError("Missing EdgeFirst box decoder")
 
     def reset(self):
         self.previous = np.empty((0, 6), np.float32)
@@ -123,10 +142,18 @@ class AerialPersonDetector:
         scale = min(self.width / w, self.height / h)
         nw, nh = max(1, round(w * scale)), max(1, round(h * scale))
         left, top = (self.width - nw) // 2, (self.height - nh) // 2
-        image = cv2.copyMakeBorder(cv2.resize(frame, (nw, nh)), top, self.height-nh-top,
-                                   left, self.width-nw-left, cv2.BORDER_CONSTANT, value=(114, 114, 114))
+        if self.tiled:
+            # Resize directly into the padded input instead of copying the
+            # resized crop into a second allocation.
+            image = np.empty((self.height, self.width, 3), dtype=frame.dtype)
+            image[:top] = image[top + nh:] = 114
+            image[top:top + nh, :left] = image[top:top + nh, left + nw:] = 114
+            cv2.resize(frame, (nw, nh), dst=image[top:top + nh, left:left + nw])
+        else:
+            image = cv2.copyMakeBorder(cv2.resize(frame, (nw, nh)), top, self.height - nh - top,
+                                       left, self.width - nw - left, cv2.BORDER_CONSTANT, value=(114, 114, 114))
         if self.mirror:
-            image = cv2.flip(image, 1)
+            cv2.flip(image, 1, dst=image)
         return image[None], (h, w, left, top, scale)
 
     def proposals(self, frame, collect_riders=True):
@@ -163,7 +190,7 @@ class AerialPersonDetector:
             self._tile_requests = ()
             if self.model.get_property("INFERENCE_NUM_THREADS") >= 6:
                 try:
-                    model = self._core.compile_model(self._model_path, "CPU", {
+                    model = self._core.compile_model(self._graph, "CPU", {
                         "PERFORMANCE_HINT": "LATENCY", "NUM_STREAMS": 3, "INFERENCE_NUM_THREADS": 6,
                     })
                     self._tile_requests = tuple(model.create_infer_request() for _ in range(3))
@@ -293,6 +320,7 @@ class AerialPersonDetector:
         confidence = people[:, 4]
         pair_score = np.zeros(len(people))
         relative_motion = np.zeros(len(people))
+        continuing = np.zeros(len(people), bool) if self.tiled else None
         if len(old) and previous_gray is not None:
             if previous_gray is gray:
                 shift = np.zeros_like(people[:, :4])
@@ -309,6 +337,9 @@ class AerialPersonDetector:
                 used.add(a)
                 seen.add(b)
                 pair_score[a] = np.sqrt(confidence[a] * old[b, 4])
+                if continuing is not None:
+                    continuing[a] = (self.accepted[b] and old[b, 4] >= .60
+                                     and confidence[a] >= .075 and overlap[a, b] >= .60)
                 people[a, :4] = .65 * people[a, :4] + .35 * (old[b, :4] - shift[a])
         overlap = box_iou(self.previous, self.previous)
         np.fill_diagonal(overlap, 0)
@@ -333,14 +364,27 @@ class AerialPersonDetector:
         # Calibrate the reported extent only. Flow and patch verification
         # continue to sample the original detector box.
         margin[small] = 0 if self.tiled else size[small] * np.array([.221, -.01075], dtype=np.float32)
-        if self.tiled:
+        if continuing is not None:
             # A distant upright person can have a convincing but under-wide box.
             # Leave all boxes that already pass the replay width gate intact.
             narrow = ((people[:, 2].astype(np.int32) - people[:, 0].astype(np.int32) < 12)
                       & (size[:, 0] >= 8) & (size[:, 1] >= 24) & (size[:, 0] < .39 * size[:, 1]))
             supported = (confidence >= .44) | ((confidence >= .18) & (pair_score >= .25))
-            calibrate = small & narrow & supported & self.accepted
+            # A current upright proposal can sustain an already confirmed
+            # track across one refresh. Its low score cannot confirm the
+            # next refresh, and intervening frames still need patch evidence.
+            continuing &= small & narrow
+            self.accepted |= continuing
+            calibrate = small & narrow & (supported | continuing) & self.accepted
             margin[calibrate, 0] = np.maximum(0, (np.minimum(16, .47 * size[calibrate, 1]) - size[calibrate, 0]) / 2)
+            # A subpixel translation between detector passes can make an
+            # 11.x-pixel box alternate between widths 11 and 12 after rounding.
+            # Preserve supported tracks across that rounding boundary.
+            reported_width = (people[:, 2] + margin[:, 0]) - (people[:, 0] - margin[:, 0])
+            rounding_boundary = (small & self.accepted & (confidence >= .44)
+                                 & (reported_width >= 11.5) & (reported_width < 12)
+                                 & (size[:, 1] >= 24) & (size[:, 0] < .39 * size[:, 1]))
+            margin[rounding_boundary, 0] += (12.125 - reported_width[rounding_boundary]) / 2
         people[:, :2] -= margin
         people[:, 2:4] += margin
         self.adjustment = people[:, :4] - self.previous[:, :4]

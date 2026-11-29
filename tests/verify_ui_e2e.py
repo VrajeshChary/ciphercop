@@ -1,6 +1,7 @@
 """Verify the isolated local demo over HTTP, WebSocket, and (when installed) Chromium."""
 
 import asyncio
+import hashlib
 import json
 import os
 import re
@@ -130,7 +131,8 @@ def _run_playwright_e2e(base_url: str) -> None:
             def proxy(socket):
                 server = socket.connect_to_server()
                 server.on_message(lambda data: None if drop_delivery else socket.send(data))
-            page.route_web_socket("**/ws/**", proxy)
+            if tag == "1080p":
+                page.route_web_socket("**/ws/**", proxy)
             page.goto(base_url)
             feed = page.locator('[role="status"]').filter(has_text=re.compile('^LIVE$'))
             expect(feed).to_be_attached(timeout=45000)
@@ -143,6 +145,12 @@ def _run_playwright_e2e(base_url: str) -> None:
             print(f"{tag}: live video and offline map rendered without horizontal overflow")
 
             if tag == "1080p":
+                court = "VisDrone-val-uav0000086_00000_v.avi"
+                with page.expect_response(lambda r: r.url.endswith("/api/v1/media/select")) as selected:
+                    page.locator("header select").first.select_option(court)
+                assert selected.value.ok, selected.value.text()
+                expect(page.locator("header select").first).to_have_value(court)
+                expect(page.get_by_alt_text("Processed video frame")).to_be_visible()
                 page.screenshot(path=SCREENSHOT_DIR / "01_command_console_1080p.png")
                 drop_delivery = True
                 expect(page.locator('[role="status"]').filter(has_text="DELAYED")).to_be_attached()
@@ -164,7 +172,9 @@ def _run_playwright_e2e(base_url: str) -> None:
                     submit.click()
                 assert upload.value.ok, upload.value.text()
                 expect(dialog_upload).to_have_count(0)
-                expect(page.locator("header select").first).to_have_value("audit-replay.mp4")
+                uploaded_name = upload.value.json()["filename"]
+                assert uploaded_name.endswith("audit-replay.mp4")
+                expect(page.locator("header select").first).to_have_value(uploaded_name)
                 expect(page.get_by_alt_text("Processed video frame")).to_be_visible()
 
                 for key, path in [("f", "flow_overlay"), ("g", "geofence"), ("v", "vision_mode"), ("l", "toggle_congestion")]:
@@ -197,9 +207,18 @@ def _run_playwright_e2e(base_url: str) -> None:
                 bundle = page.request.get(bundle_link.get_attribute("href") if bundle_link.get_attribute("href").startswith("http") else base_url + bundle_link.get_attribute("href"))
                 pdf = page.request.get(base_url + pdf_link.get_attribute("href"))
                 assert bundle.ok and bundle.body() and pdf.ok and pdf.body().startswith(b"%PDF")
-                for candidate, outcome in [(bundle.body(), "Digest matches sealed bundle"), (bundle.body() + b"!", "Digest differs from sealed bundle")]:
+                original = bundle.body()
+                altered = original[:-1] + bytes([original[-1] ^ 1])
+                for candidate, outcome in [(original, "Digest matches sealed bundle"), (altered, "Digest differs from sealed bundle")]:
                     page.locator('main input[type=file]').set_input_files({"name": "candidate.bin", "mimeType": "application/octet-stream", "buffer": candidate})
-                    page.get_by_role("button", name="Upload & Verify").click()
+                    with page.expect_response(lambda r: r.url.endswith("/api/v1/evidence/verify")) as verification:
+                        page.get_by_role("button", name="Upload & Verify").click()
+                    result = verification.value.json()
+                    assert result["match"] is (candidate == original)
+                    assert result["computed_sha256"] == hashlib.sha256(candidate).hexdigest()
+                    if candidate == altered:
+                        assert result["tamper_details"]["first_altered_byte_offset"] == len(original) - 1
+                        expect(page.get_by_text(f"First differing byte at offset {len(original) - 1}", exact=False)).to_be_visible()
                     expect(page.get_by_text(outcome, exact=True)).to_be_visible()
                 page.screenshot(path=SCREENSHOT_DIR / "03_evidence_verification.png")
                 with page.expect_response(lambda r: "/api/v1/demo/reset" in r.url) as reset:

@@ -61,7 +61,7 @@ def main():
     from ultralytics.data.augment import LetterBox
 
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--weights", type=Path, default=Path("yolov8n.pt"))
+    parser.add_argument("--weights", type=Path, default=Path("models/yolov8n.pt"))
     parser.add_argument("--media", type=Path, default=Path("backend/media"))
     parser.add_argument("--output", type=Path, default=Path("models/yolov8n_int8_openvino_model"))
     args = parser.parse_args()

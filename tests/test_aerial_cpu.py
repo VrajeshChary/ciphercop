@@ -1,10 +1,31 @@
 from unittest.mock import Mock
 
 import numpy as np
+import pytest
 import torch
 from ultralytics.engine.results import Results
 
 from backend.edge_pipeline import RealVideoCVPipeline
+from backend.aerial_detector import AerialPersonDetector
+
+
+def test_box_decoder_replacement_preserves_weighted_distances():
+    ov = pytest.importorskip("openvino")
+    ops = ov.opset13
+    probabilities = ops.parameter([1, 16, 4, 2], np.float32)
+    weights = np.arange(16, dtype=np.float32).reshape(1, 16, 1, 1) * .975
+    decoder = ops.convolution(probabilities, ops.constant(weights), [1, 1], [0, 0], [0, 0], [1, 1],
+                              name="/model.22/dfl/conv/Conv")
+    graph = ov.Model([decoder], [probabilities])
+
+    AerialPersonDetector._stabilize_box_decoder(graph, ops)
+
+    assert "Convolution" not in {node.get_type_name() for node in graph.get_ordered_ops()}
+    samples = np.random.default_rng(42).random((1, 16, 4, 2), dtype=np.float32)
+    samples /= samples.sum(axis=1, keepdims=True)
+    expected = (samples * weights.reshape(1, 16, 1, 1)).sum(axis=1, keepdims=True)
+    actual = ov.Core().compile_model(graph, "CPU")([samples])[0]
+    np.testing.assert_allclose(actual, expected, rtol=1e-6)
 
 
 def test_aerial_thresholds_and_cpu_fallback(tmp_path):

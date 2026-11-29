@@ -10,7 +10,7 @@
 ### Windows (Patrol Laptop)
 From `d:\Hacksmiths United\CipherCop`:
 ```powershell
-.\start.bat
+.\LAUNCH_TGICCC_DEMO.bat
 ```
 Or directly:
 ```powershell
@@ -19,7 +19,7 @@ python -m uvicorn backend.app:app --host 127.0.0.1 --port 8000
 
 ### Linux / macOS / Docker
 ```bash
-./start.sh
+bash launch_tgiccc_demo.sh
 # or via Docker Compose:
 docker compose up -d --build
 ```

@@ -606,7 +606,8 @@ class RealVideoCVPipeline:
     """Decode footage, measure motion and detect people without assigning identities."""
 
     def __init__(self, video_source: Union[str, int] = "backend/media/surveillance_sample_1.mp4",
-                 weights_path: str = "yolov8n.pt", inference_size: Optional[int] = None):
+                 weights_path: str = str(Path(__file__).resolve().parent.parent / "models" / "yolov8n.pt"),
+                 inference_size: Optional[int] = None):
         self.lock = threading.Lock()
         self.video_source = video_source
         self.weights_path = weights_path
@@ -652,7 +653,8 @@ class RealVideoCVPipeline:
         # Use the quantized export only with its exact source weights. Custom
         # weights and explicit benchmark sizes keep their normal PyTorch path.
         weights = Path(weights_path).resolve()
-        optimized = weights.parent / "models" / "yolov8n_int8_openvino_model"
+        models_dir = weights.parent if weights.parent.name == "models" else weights.parent / "models"
+        optimized = models_dir / "yolov8n_int8_openvino_model"
         manifest = optimized / "source-sha256.txt"
         if self.yolo_model is not None and inference_size is None and manifest.is_file():
             try:

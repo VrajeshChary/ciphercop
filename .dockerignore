@@ -17,12 +17,9 @@ docs/
 tests/
 benchmarks/
 scripts/
-build_world_class_deck.py
-generate_deck.py
 *.pptx
 *.zip
 dataset/
-garudasense/
 backend/media/uploads/
 backend/evidence_storage/
 backend/logs/

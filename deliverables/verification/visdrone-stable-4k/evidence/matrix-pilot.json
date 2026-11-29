@@ -1,0 +1,32 @@
+[
+  {
+    "variant": "reduce",
+    "median": 139.60834999852523,
+    "mean": 135.51109999971231,
+    "sha": "a9087323440a7ae0f723abe8ccda4179724474bd979de60092483de203da3a2b"
+  },
+  {
+    "variant": "matrix",
+    "median": 138.05829999910202,
+    "mean": 141.37656999992032,
+    "sha": "60199afe44a89466c41c81ac057cc0e4918d9386b779d1baf45ec3be408e4426"
+  },
+  {
+    "variant": "matrix",
+    "median": 117.40590000044904,
+    "mean": 123.47186000006332,
+    "sha": "60199afe44a89466c41c81ac057cc0e4918d9386b779d1baf45ec3be408e4426"
+  },
+  {
+    "variant": "reduce",
+    "median": 117.89089999911084,
+    "mean": 118.77290999909746,
+    "sha": "a9087323440a7ae0f723abe8ccda4179724474bd979de60092483de203da3a2b"
+  },
+  {
+    "variant": "matrix",
+    "median": 114.94850000053702,
+    "mean": 115.19965000043157,
+    "sha": "60199afe44a89466c41c81ac057cc0e4918d9386b779d1baf45ec3be408e4426"
+  }
+]
