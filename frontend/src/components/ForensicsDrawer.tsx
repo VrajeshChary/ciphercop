@@ -1,0 +1,756 @@
+import React, { useState } from 'react';
+import {
+  HitlAlert,
+  SealedCertificate,
+  WatchlistTarget
+} from '../types';
+import {
+  AlertTriangle,
+  CheckCircle,
+  XCircle,
+  Lock,
+  Download,
+  UserPlus,
+  ChevronUp,
+  ChevronDown,
+  FileCheck,
+  Loader2
+} from 'lucide-react';
+
+interface Props {
+  alerts: HitlAlert[];
+  onTakeAction: (alertId: string, action: 'CONFIRM' | 'DISMISS', notes: string) => void;
+  sealedEvidence: SealedCertificate | null;
+  onSealBuffer: () => void;
+  isSealing: boolean;
+  onOpenTamperModal: () => void;
+  watchlist: WatchlistTarget[];
+  onAddTarget: (formData: FormData) => Promise<void>;
+  onHandoverTarget?: (trackId: string) => Promise<void>;
+  onPurgeUnsealed?: () => Promise<void>;
+  onNotify?: (type: 'success' | 'error', message: string) => void;
+  ringBufferCount: number;
+}
+
+export const ForensicsDrawer: React.FC<Props> = ({
+  alerts,
+  onTakeAction,
+  sealedEvidence,
+  onSealBuffer,
+  isSealing,
+  onOpenTamperModal,
+  watchlist,
+  onAddTarget,
+  onHandoverTarget,
+  onPurgeUnsealed,
+  onNotify,
+  ringBufferCount
+}) => {
+  const [isOpen, setIsOpen] = useState(true);
+  const [activeTab, setActiveTab] = useState<'alerts' | 'vault' | 'watchlist'>('alerts');
+  const [actionNotes, setActionNotes] = useState<{ [key: string]: string }>({});
+  const [capDispatches, setCapDispatches] = useState<{
+    [key: string]: { cap_json: any; xml_download_url: string; assigned_unit?: string; distance_m?: number; eta_sec?: number };
+  }>({});
+  const [dispatchingId, setDispatchingId] = useState<string | null>(null);
+  const [handoverId, setHandoverId] = useState<string | null>(null);
+  const [isPurging, setIsPurging] = useState(false);
+  const [isExportingAar, setIsExportingAar] = useState(false);
+  const [dispatchError, setDispatchError] = useState<string>('');
+  const [selectedAgencies, setSelectedAgencies] = useState<{ [key: string]: string[] }>({});
+
+  const MAOC_AGENCIES = [
+    { id: 'IPCC_STATE_POLICE', label: 'Police' },
+    { id: 'TRAFFIC_POLICE', label: 'Traffic' },
+    { id: 'MEDICAL_EMS', label: 'Medical' },
+    { id: 'FIRE_SERVICES', label: 'Fire' },
+    { id: 'HYDRAA_DISASTER', label: 'HYDRAA' },
+  ] as const;
+
+  const getAgenciesForAlert = (alert: HitlAlert): string[] => {
+    if (selectedAgencies[alert.alert_id]) {
+      return selectedAgencies[alert.alert_id];
+    }
+    return alert.type === 'RED_CRUSH_WARNING'
+      ? ['IPCC_STATE_POLICE', 'MEDICAL_EMS', 'TRAFFIC_POLICE']
+      : ['IPCC_STATE_POLICE'];
+  };
+
+  const toggleAgency = (alert: HitlAlert, agencyId: string) => {
+    const current = getAgenciesForAlert(alert);
+    const exists = current.includes(agencyId);
+    const next = exists ? current.filter((a) => a !== agencyId) : [...current, agencyId];
+    setSelectedAgencies((prev) => ({
+      ...prev,
+      [alert.alert_id]: next.length > 0 ? next : ['IPCC_STATE_POLICE'],
+    }));
+  };
+
+  const handleDispatchCap = async (alert: HitlAlert) => {
+    const alertId = alert.alert_id;
+    setDispatchError('');
+    setDispatchingId(alertId);
+    try {
+      const agencies = getAgenciesForAlert(alert);
+      const res = await fetch(`/api/v1/alerts/${alertId}/dispatch_cap`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ agencies }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.detail || 'CAP dispatch failed');
+      }
+      const data = await res.json();
+      setCapDispatches(prev => ({
+        ...prev,
+        [alertId]: {
+          cap_json: data.cap_json,
+          xml_download_url: data.xml_download_url,
+          assigned_unit: data.assigned_unit,
+          distance_m: data.distance_m,
+          eta_sec: data.eta_sec
+        }
+      }));
+      onNotify?.('success', `Dispatched ${data.assigned_unit} (ETA ${data.eta_sec}s) · MAOC: ${(data.maoc_agencies || agencies).join(', ')}`);
+    } catch (e: any) {
+      const msg = e?.message || 'CAP dispatch failed';
+      setDispatchError(msg);
+      onNotify?.('error', msg);
+    } finally {
+      setDispatchingId(null);
+    }
+  };
+
+  const handleHandoverClick = async (targetId: string) => {
+    if (!onHandoverTarget) return;
+    setHandoverId(targetId);
+    try {
+      await onHandoverTarget(targetId);
+    } finally {
+      setHandoverId(null);
+    }
+  };
+
+  const handlePurgeClick = async () => {
+    if (!onPurgeUnsealed) return;
+    setIsPurging(true);
+    try {
+      await onPurgeUnsealed();
+    } finally {
+      setIsPurging(false);
+    }
+  };
+
+  const handleExportAar = async () => {
+    setIsExportingAar(true);
+    try {
+      const res = await fetch('/api/v1/missions/M-HYD-2026-01/aar.pdf');
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.detail || 'AAR export failed');
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'Mission_AAR_M-HYD-2026-01.pdf';
+      a.click();
+      URL.revokeObjectURL(url);
+      onNotify?.('success', 'Mission AAR (.pdf) exported');
+    } catch (e: any) {
+      onNotify?.('error', e?.message || 'AAR export failed');
+    } finally {
+      setIsExportingAar(false);
+    }
+  };
+
+  // New target modal state
+  const [showAddModal, setShowAddModal] = useState(false);
+  const [targetId, setTargetId] = useState('');
+  const [targetName, setTargetName] = useState('');
+  const [upperColor, setUpperColor] = useState('');
+  const [lowerColor, setLowerColor] = useState('');
+  const [bagType, setBagType] = useState('');
+  const [firRef, setFirRef] = useState('');
+  const [targetPhoto, setTargetPhoto] = useState<File | null>(null);
+
+  const handleCreateTarget = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const fd = new FormData();
+    fd.append('target_id', targetId || `TRK-0${watchlist.length + 1}`);
+    fd.append('target_name', targetName);
+    fd.append('upper_color', upperColor);
+    fd.append('lower_color', lowerColor);
+    fd.append('bag_type', bagType);
+    fd.append('fir_reference', firRef);
+    if (targetPhoto) {
+      fd.append('file', targetPhoto);
+    }
+    await onAddTarget(fd);
+    setShowAddModal(false);
+    setTargetId('');
+    setTargetName('');
+    setTargetPhoto(null);
+  };
+
+  const pendingCount = alerts.filter(a => a.status === 'PENDING_CONFIRMATION').length;
+
+  return (
+    <div className="bg-[var(--color-paper-2)] border-t border-[var(--color-rule)] text-xs select-none">
+      {/* Drawer Control & Tab Strip (Guaranteed No-Overlap Layout) */}
+      <div className="bg-[var(--color-paper)] border-b border-[var(--color-rule)] px-4 py-2 flex flex-wrap items-center justify-between gap-3">
+        {/* Left: Drawer Toggle & Section Title */}
+        <div className="flex items-center gap-3">
+          <button
+            onClick={() => setIsOpen(!isOpen)}
+            className="flex items-center gap-1.5 text-[var(--color-ink)] hover:text-[var(--color-accent)] font-medium text-xs transition-colors duration-150"
+          >
+            {isOpen ? <ChevronDown className="w-4 h-4 text-[var(--color-cool)]" /> : <ChevronUp className="w-4 h-4 text-[var(--color-cool)]" />}
+            <span className="font-medium">Human-in-the-loop review and forensic vault</span>
+          </button>
+
+          {/* Navigation Tabs */}
+          <div className="flex items-center gap-1 bg-[var(--color-paper-3)] p-0.5 rounded-[var(--radius-pill)] border border-[var(--color-rule)]">
+            <button
+              onClick={() => { setActiveTab('alerts'); setIsOpen(true); }}
+              className={`px-3 py-1 rounded-[4px] text-xs font-medium flex items-center gap-1.5 transition-colors duration-150 ${
+                activeTab === 'alerts'
+                  ? 'bg-[var(--color-paper-2)] text-[var(--color-ink)] border border-[var(--color-rule-2)]'
+                  : 'text-[var(--color-muted)] hover:text-[var(--color-ink)]'
+              }`}
+            >
+              <AlertTriangle className="w-3.5 h-3.5 text-[var(--color-accent)]" />
+              <span>HITL Alerts ({alerts.length})</span>
+              {pendingCount > 0 && (
+                <span className="px-1.5 py-0.2 rounded-full bg-[var(--color-bad)] text-[10px] text-white font-medium measured">
+                  {pendingCount}
+                </span>
+              )}
+            </button>
+
+            <button
+              onClick={() => { setActiveTab('watchlist'); setIsOpen(true); }}
+              className={`px-3 py-1 rounded-[4px] text-xs font-medium flex items-center gap-1.5 transition-colors duration-150 ${
+                activeTab === 'watchlist'
+                  ? 'bg-[var(--color-paper-2)] text-[var(--color-ink)] border border-[var(--color-rule-2)]'
+                  : 'text-[var(--color-muted)] hover:text-[var(--color-ink)]'
+              }`}
+            >
+              <UserPlus className="w-3.5 h-3.5 text-[var(--color-ok)]" />
+              <span>Watchlist &amp; Handover ({watchlist.length})</span>
+            </button>
+
+            <button
+              onClick={() => { setActiveTab('vault'); setIsOpen(true); }}
+              className={`px-3 py-1 rounded-[4px] text-xs font-medium flex items-center gap-1.5 transition-colors duration-150 ${
+                activeTab === 'vault'
+                  ? 'bg-[var(--color-paper-2)] text-[var(--color-ink)] border border-[var(--color-rule-2)]'
+                  : 'text-[var(--color-muted)] hover:text-[var(--color-ink)]'
+              }`}
+            >
+              <Lock className="w-3.5 h-3.5 text-[var(--color-cool)]" />
+              <span>BSA-2023 Vault &amp; DPDP ({sealedEvidence ? 1 : 0})</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Right: RAM Buffer Gauge & Sealing Trigger */}
+        <div className="flex items-center gap-3">
+          <div className="text-[11px] measured text-[var(--color-muted)] hidden md:inline">
+            Volatile RAM buffer:{' '}
+            <span className="text-[var(--color-cool)] font-medium">
+              {ringBufferCount} / 450 frames
+            </span>{' '}
+            
+          </div>
+
+          <button
+            onClick={handleExportAar}
+            disabled={isExportingAar}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-pill)] bg-[var(--color-paper-3)] hover:bg-[var(--color-paper)] text-[var(--color-ink)] border border-[var(--color-rule)] font-medium transition-colors duration-150 disabled:opacity-50"
+          >
+            {isExportingAar ? <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--color-cool)]" /> : <Download className="w-3.5 h-3.5 text-[var(--color-cool)]" />}
+            <span>{isExportingAar ? 'Exporting AAR...' : 'Export Mission AAR (.pdf)'}</span>
+          </button>
+
+          <button
+            onClick={onSealBuffer}
+            disabled={isSealing}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-pill)] bg-[var(--color-accent)] hover:brightness-105 text-[var(--color-accent-ink)] font-medium transition-colors duration-150 disabled:opacity-50"
+          >
+            {isSealing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Lock className="w-3.5 h-3.5" />}
+            <span>{isSealing ? 'Sealing buffer...' : 'Lock buffer'}</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Drawer Content */}
+      {isOpen && (
+        <div className="p-3.5 max-h-[220px] overflow-y-auto">
+          {/* TAB 1: Alert Queue */}
+          {activeTab === 'alerts' && (
+            <div className="space-y-2">
+              {alerts.length === 0 ? (
+                <div className="text-[var(--color-muted)] text-center py-6 flex flex-col items-center gap-1.5">
+                  <CheckCircle className="w-5 h-5 text-[var(--color-ok)]" />
+                  <div className="font-medium text-[var(--color-ink)]">No active tactical alerts in queue</div>
+                  <div className="text-[11px]">Monitoring live detections, geofence perimeters, and crowd turbulence.</div>
+                </div>
+              ) : (
+                alerts.map((alert) => (
+                  <div
+                    key={alert.alert_id}
+                    className="p-3 rounded-[var(--radius-card)] border border-[var(--color-rule)] bg-[var(--color-paper-3)] flex flex-wrap items-center justify-between gap-3"
+                  >
+                    <div className="flex items-start gap-3">
+                      <div className="p-2 rounded-[var(--radius-pill)] bg-[var(--color-paper-2)] border border-[var(--color-rule)] text-[var(--color-accent)]">
+                        <AlertTriangle className="w-4 h-4" />
+                      </div>
+                      <div>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-medium text-[var(--color-ink)] text-xs">{alert.title}</span>
+                          <span className="text-[10px] px-1.5 py-0.5 rounded-[4px] bg-[var(--color-paper-2)] text-[var(--color-cool)] border border-[var(--color-rule)] measured">
+                            {alert.alert_id}
+                          </span>
+                          {(alert.occurrence_count ?? 1) > 1 && (
+                            <span className="text-[10px] px-1.5 py-0.5 rounded-[4px] bg-amber-100 text-amber-800 border border-amber-300 font-semibold measured">
+                              Seen {alert.occurrence_count}x
+                            </span>
+                          )}
+                          <span className={`inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-[4px] font-medium border ${
+                            alert.status === 'PENDING_CONFIRMATION'
+                              ? 'bg-[var(--color-accent-soft)] text-[var(--color-accent)] border-[var(--color-accent)]'
+                              : alert.status === 'OFFICER_CONFIRMED'
+                              ? 'bg-[var(--color-ok-soft)] text-[var(--color-ok)] border-[var(--color-ok)]'
+                              : 'bg-[var(--color-paper-2)] text-[var(--color-muted)] border-[var(--color-rule)]'
+                          }`}>
+                            {alert.status === 'PENDING_CONFIRMATION' ? (
+                              <AlertTriangle className="w-2.5 h-2.5" />
+                            ) : alert.status === 'OFFICER_CONFIRMED' ? (
+                              <CheckCircle className="w-2.5 h-2.5" />
+                            ) : (
+                              <XCircle className="w-2.5 h-2.5" />
+                            )}
+                            <span>{alert.status.replace('_', ' ').toLowerCase()}</span>
+                          </span>
+                        </div>
+                        <div className="text-[var(--color-muted)] text-[11px] mt-0.5">
+                          {alert.location} · Modality:{' '}
+                          <span className="text-[var(--color-cool)] font-medium">{alert.modality}</span>
+                        </div>
+                        {alert.officer_notes && (
+                          <div className="text-[var(--color-ok)] text-[11px] mt-1 measured">
+                            Officer note: "{alert.officer_notes}"
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Officer Action Buttons */}
+                    {alert.status === 'PENDING_CONFIRMATION' ? (
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          placeholder="Tactical directive note..."
+                          value={actionNotes[alert.alert_id] || ''}
+                          onChange={(e) => setActionNotes({ ...actionNotes, [alert.alert_id]: e.target.value })}
+                          className="bg-[var(--color-paper-2)] border border-[var(--color-rule-2)] rounded-[var(--radius-pill)] px-2.5 py-1 text-xs text-[var(--color-ink)] placeholder-[var(--color-muted)] focus:outline-none focus:border-[var(--color-cool)] w-48"
+                        />
+                        <button
+                          onClick={() => onTakeAction(alert.alert_id, 'CONFIRM', actionNotes[alert.alert_id] || '')}
+                          className="flex items-center gap-1 px-3 py-1 bg-[var(--color-ok-soft)] hover:bg-[var(--color-ok)] hover:text-[var(--color-accent-ink)] text-[var(--color-ok)] border border-[var(--color-ok)] font-medium rounded-[var(--radius-pill)] transition-colors duration-150"
+                        >
+                          <CheckCircle className="w-3.5 h-3.5" />
+                          <span>Confirm</span>
+                        </button>
+                        <button
+                          onClick={() => onTakeAction(alert.alert_id, 'DISMISS', actionNotes[alert.alert_id] || '')}
+                          className="flex items-center gap-1 px-3 py-1 bg-[var(--color-paper-2)] hover:bg-[var(--color-paper)] text-[var(--color-muted)] border border-[var(--color-rule)] font-medium rounded-[var(--radius-pill)] transition-colors duration-150"
+                        >
+                          <XCircle className="w-3.5 h-3.5" />
+                          <span>Dismiss</span>
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <div className="text-[11px] text-[var(--color-muted)] measured">
+                          Action recorded:{' '}
+                          <span className="text-[var(--color-ink)] font-medium">{alert.officer_action}</span>
+                        </div>
+                        {alert.status === 'OFFICER_CONFIRMED' && (
+                          <>
+                            <div className="flex flex-wrap items-center gap-1" title="TGiCCC MAOC Agencies">
+                              {MAOC_AGENCIES.map((ag) => {
+                                const active = getAgenciesForAlert(alert).includes(ag.id);
+                                return (
+                                  <button
+                                    key={ag.id}
+                                    type="button"
+                                    onClick={() => toggleAgency(alert, ag.id)}
+                                    className={`px-2 py-0.5 rounded-[var(--radius-pill)] text-[10px] font-medium border transition-colors ${
+                                      active
+                                        ? 'bg-sky-600 text-white border-sky-600'
+                                        : 'bg-[var(--color-paper-2)] text-[var(--color-muted)] border-[var(--color-rule)] hover:text-[var(--color-ink)]'
+                                    }`}
+                                  >
+                                    {ag.label}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                            <button
+                              onClick={() => handleDispatchCap(alert)}
+                              disabled={dispatchingId === alert.alert_id}
+                              className="flex items-center gap-1 px-2.5 py-1 rounded-[var(--radius-pill)] bg-[var(--color-accent)] hover:brightness-105 text-[var(--color-accent-ink)] text-[11px] font-medium transition-colors"
+                            >
+                              <FileCheck className="w-3 h-3" />
+                              <span>{dispatchingId === alert.alert_id ? 'Dispatching...' : 'Dispatch to Dial 112 (CAP v1.2)'}</span>
+                            </button>
+                            {capDispatches[alert.alert_id] && (
+                              <a
+                                href={capDispatches[alert.alert_id].xml_download_url}
+                                download={`CAP_${alert.alert_id}.xml`}
+                                className="flex items-center gap-1 px-2.5 py-1 rounded-[var(--radius-pill)] bg-[var(--color-cool)] text-[var(--color-accent-ink)] text-[11px] font-medium"
+                              >
+                                <Download className="w-3 h-3" />
+                                <span>Download CAP .xml</span>
+                              </a>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    )}
+                    {alert.status === 'OFFICER_CONFIRMED' && capDispatches[alert.alert_id] && (
+                      <div className="w-full mt-1.5 p-2 rounded border border-[var(--color-rule)] bg-[var(--color-paper-2)] text-[11px] font-mono text-[var(--color-ink)] overflow-x-auto">
+                        <div>
+                          CAP v1.2 · ID: <strong>{capDispatches[alert.alert_id].cap_json.identifier}</strong> · Sender: {capDispatches[alert.alert_id].cap_json.sender} · Severity: {capDispatches[alert.alert_id].cap_json.info.severity} · Urgency: {capDispatches[alert.alert_id].cap_json.info.urgency}
+                        </div>
+                        <div className="text-[var(--color-muted)] mt-0.5">
+                          Area: {capDispatches[alert.alert_id].cap_json.info.area.areaDesc} ({capDispatches[alert.alert_id].cap_json.info.area.circle})
+                          {capDispatches[alert.alert_id].assigned_unit && (
+                            <> · Unit: <strong>{capDispatches[alert.alert_id].assigned_unit}</strong> ({capDispatches[alert.alert_id].distance_m}m, ETA {capDispatches[alert.alert_id].eta_sec}s)</>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                    {dispatchError && (
+                      <div className="w-full text-[11px] text-[var(--color-bad)]">{dispatchError}</div>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+
+          {/* TAB 2: BSA-2023 Forensic Vault & Certificate */}
+          {activeTab === 'vault' && (
+            <div className="bg-[var(--color-paper-3)] p-3.5 rounded-[var(--radius-card)] border border-[var(--color-rule)] space-y-3">
+              {sealedEvidence ? (
+                <div>
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--color-rule)] pb-2.5 mb-3">
+                    <div>
+                      <div className="text-xs font-medium text-[var(--color-ink)] flex items-center gap-2">
+                        <Lock className="w-4 h-4 text-[var(--color-cool)]" />
+                        <span>Sealed evidence: {sealedEvidence.evidence_id}</span>
+                        <span className="text-[10px] px-1.5 py-0.5 rounded-[4px] bg-[var(--color-ok-soft)] text-[var(--color-ok)] border border-[var(--color-ok)]">
+                          Sealed
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-[var(--color-muted)] mt-0.5">
+                        {sealedEvidence.report_type}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        onClick={onSealBuffer}
+                        disabled={isSealing}
+                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-pill)] bg-[var(--color-accent)] text-[var(--color-accent-ink)] font-medium transition-colors duration-150"
+                      >
+                        <Lock className="w-3.5 h-3.5" />
+                        <span>{isSealing ? 'Sealing...' : 'Seal 30s RAM Buffer'}</span>
+                      </button>
+                      <a
+                        href={`/api/v1/evidence/${sealedEvidence.evidence_id}/download_pdf`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-pill)] bg-[var(--color-cool)] text-[var(--color-accent-ink)] font-medium transition-colors duration-150"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>Download BSA-63 PDF</span>
+                      </a>
+                      <a
+                        href={`/api/v1/evidence/${sealedEvidence.evidence_id}/download_clip`}
+                        download={`${sealedEvidence.evidence_id}.bin`}
+                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-pill)] bg-[var(--color-paper-2)] hover:bg-[var(--color-paper)] text-[var(--color-ink-2)] border border-[var(--color-rule-2)] font-medium transition-colors duration-150"
+                      >
+                        <Download className="w-3.5 h-3.5 text-[var(--color-cool)]" />
+                        <span>Download Sealed Clip</span>
+                      </a>
+                      <button
+                        onClick={onOpenTamperModal}
+                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-pill)] bg-[var(--color-paper-2)] hover:bg-[var(--color-paper)] text-[var(--color-ink-2)] border border-[var(--color-rule-2)] font-medium transition-colors duration-150"
+                      >
+                        <FileCheck className="w-3.5 h-3.5 text-[var(--color-cool)]" />
+                        <span>Verify File Integrity</span>
+                      </button>
+                      <button
+                        onClick={handleExportAar}
+                        disabled={isExportingAar}
+                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-pill)] bg-[var(--color-paper-2)] hover:bg-[var(--color-paper)] text-[var(--color-ink-2)] border border-[var(--color-rule-2)] font-medium transition-colors duration-150 disabled:opacity-50"
+                      >
+                        {isExportingAar ? <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--color-cool)]" /> : <Download className="w-3.5 h-3.5 text-[var(--color-cool)]" />}
+                        <span>{isExportingAar ? 'Exporting...' : 'Export Mission AAR (.pdf)'}</span>
+                      </button>
+                      {onPurgeUnsealed && (
+                        <button
+                          onClick={handlePurgeClick}
+                          disabled={isPurging}
+                          className="flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-pill)] bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 font-medium transition-colors duration-150 disabled:opacity-50"
+                        >
+                          {isPurging && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                          <span>{isPurging ? 'Purging...' : 'Purge Unsealed PII (DPDP)'}</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Hash Manifest Grid */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-[11px] measured">
+                    <div className="bg-[var(--color-paper-2)] p-2.5 rounded-[var(--radius-card)] border border-[var(--color-rule)]">
+                      <div className="text-[var(--color-muted)] text-[10px]">SHA-256 of frame digests</div>
+                      <div className="text-[var(--color-cool)] font-medium truncate mt-0.5">
+                        {sealedEvidence.merkle_root_sha256}
+                      </div>
+                    </div>
+                    <div className="bg-[var(--color-paper-2)] p-2.5 rounded-[var(--radius-card)] border border-[var(--color-rule)]">
+                      <div className="text-[var(--color-muted)] text-[10px]">Chained forensic ledger hash</div>
+                      <div className="text-[var(--color-ok)] font-medium truncate mt-0.5">
+                        {sealedEvidence.chained_ledger_sha256}
+                      </div>
+                    </div>
+                    <div className="bg-[var(--color-paper-2)] p-2.5 rounded-[var(--radius-card)] border border-[var(--color-rule)]">
+                      <div className="text-[var(--color-muted)] text-[10px]">Frame range sealed</div>
+                      <div className="text-[var(--color-ink)] mt-0.5">
+                        #{sealedEvidence.frame_range[0]} to #{sealedEvidence.frame_range[1]} ({sealedEvidence.total_frames_sealed} frames, {sealedEvidence.buffer_duration_seconds}s)
+                      </div>
+                    </div>
+                    <div className="bg-[var(--color-paper-2)] p-2.5 rounded-[var(--radius-card)] border border-[var(--color-rule)]">
+                      <div className="text-[var(--color-muted)] text-[10px]">Seal requested by</div>
+                      <div className="text-[var(--color-ink)] mt-0.5">
+                        {sealedEvidence.requested_by}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="text-center py-6 text-[var(--color-muted)] space-y-2">
+                  <p>No evidence incident currently locked in the vault.</p>
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    <button
+                      onClick={onSealBuffer}
+                      disabled={isSealing}
+                      className="px-4 py-1.5 rounded-[var(--radius-pill)] bg-[var(--color-accent)] text-[var(--color-accent-ink)] font-medium transition-colors duration-150"
+                    >
+                      Seal 30s RAM Buffer
+                    </button>
+                    <button
+                      onClick={onOpenTamperModal}
+                      className="px-4 py-1.5 rounded-[var(--radius-pill)] bg-[var(--color-paper-2)] text-[var(--color-ink-2)] border border-[var(--color-rule-2)] font-medium"
+                    >
+                      Verify File Integrity
+                    </button>
+                    {onPurgeUnsealed && (
+                      <button
+                        onClick={onPurgeUnsealed}
+                        className="px-4 py-1.5 rounded-[var(--radius-pill)] bg-red-50 text-red-700 border border-red-200 font-medium"
+                      >
+                        Purge Unsealed PII (DPDP)
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* TAB 3: Watchlist Targets */}
+          {activeTab === 'watchlist' && (
+            <div>
+              <div className="flex items-center justify-between mb-2.5">
+                <span className="text-xs font-medium text-[var(--color-ink)]">
+                  Active mission watchlist ({watchlist.length} registered targets)
+                </span>
+                <button
+                  onClick={() => setShowAddModal(true)}
+                  className="flex items-center gap-1 px-3 py-1 rounded-[var(--radius-pill)] bg-[var(--color-accent)] text-[var(--color-accent-ink)] font-medium transition-colors duration-150"
+                >
+                  <UserPlus className="w-3.5 h-3.5" />
+                  <span>Register lookout target</span>
+                </button>
+              </div>
+
+              {watchlist.length === 0 ? (
+                <div className="text-[var(--color-muted)] text-center py-6 flex flex-col items-center gap-2 border border-dashed border-[var(--color-rule)] rounded-[var(--radius-card)] bg-[var(--color-paper-3)]">
+                  <UserPlus className="w-5 h-5 text-[var(--color-cool)]" />
+                  <div className="font-medium text-[var(--color-ink)]">No lookout targets registered</div>
+                  <div className="text-[11px]">Upload a person crop or clothing color profile to enable live HSV Re-ID matching.</div>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                {watchlist.map((tgt) => (
+                  <div key={tgt.target_id} className="bg-[var(--color-paper-3)] p-2.5 rounded-[var(--radius-card)] border border-[var(--color-rule)] flex items-center gap-3">
+                    <div className="w-12 h-12 rounded-[4px] bg-[var(--color-paper-2)] border border-[var(--color-rule-2)] overflow-hidden flex items-center justify-center flex-shrink-0">
+                      {tgt.thumbnail_b64 ? (
+                        <img src={tgt.thumbnail_b64} alt={tgt.target_name} className="w-full h-full object-cover" />
+                      ) : (
+                        <span className="measured font-medium text-[var(--color-cool)] text-xs">{tgt.target_id}</span>
+                      )}
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center justify-between">
+                        <span className="font-medium text-[var(--color-ink)] truncate text-xs">{tgt.target_name}</span>
+                        <span className="text-[10px] text-[var(--color-cool)] measured ml-1">{tgt.target_id}</span>
+                      </div>
+                      <div className="text-[11px] text-[var(--color-muted)] mt-0.5 truncate">
+                        {tgt.upper_color} · {tgt.lower_color}
+                      </div>
+                      <div className="text-[10px] text-[var(--color-muted)] mt-0.5 truncate">
+                        {tgt.fir_reference}
+                      </div>
+                      {onHandoverTarget && (
+                        <button
+                          onClick={() => handleHandoverClick(tgt.target_id)}
+                          disabled={handoverId === tgt.target_id}
+                          className="mt-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[var(--color-paper-2)] hover:bg-[var(--color-cool)] hover:text-white border border-[var(--color-rule)] text-[10px] font-medium text-[var(--color-cool)] transition-colors disabled:opacity-50"
+                        >
+                          {handoverId === tgt.target_id && <Loader2 className="w-2.5 h-2.5 animate-spin" />}
+                          <span>{handoverId === tgt.target_id ? 'Handing over...' : 'Handover to UAV-02'}</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Target Registration Modal */}
+      {showAddModal && (
+        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+          <div className="bg-[var(--color-paper-2)] border border-[var(--color-rule)] rounded-[var(--radius-card)] max-w-md w-full p-5 space-y-4 shadow-xl">
+            <div className="flex items-center justify-between border-b border-[var(--color-rule)] pb-2.5">
+              <div className="font-medium text-[var(--color-ink)] text-sm flex items-center gap-2">
+                <UserPlus className="w-4 h-4 text-[var(--color-accent)]" />
+                <span>Register Lookout / Watchlist Target</span>
+              </div>
+              <button
+                onClick={() => setShowAddModal(false)}
+                className="text-[var(--color-muted)] hover:text-[var(--color-ink)] text-sm"
+              >
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleCreateTarget} className="space-y-3 text-xs">
+              <div>
+                <label className="block text-[var(--color-muted)] mb-1">Target ID / Code</label>
+                <input
+                  type="text"
+                  placeholder="TRK-03"
+                  value={targetId}
+                  onChange={(e) => setTargetId(e.target.value)}
+                  className="w-full bg-[var(--color-paper-3)] border border-[var(--color-rule-2)] rounded-[var(--radius-pill)] px-3 py-1.5 text-[var(--color-ink)] focus:outline-none focus:border-[var(--color-cool)]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[var(--color-muted)] mb-1">Target Full Name & Lookout Memo</label>
+                <input
+                  type="text"
+                  required
+                  placeholder="Name / Alias / Case details"
+                  value={targetName}
+                  onChange={(e) => setTargetName(e.target.value)}
+                  className="w-full bg-[var(--color-paper-3)] border border-[var(--color-rule-2)] rounded-[var(--radius-pill)] px-3 py-1.5 text-[var(--color-ink)] focus:outline-none focus:border-[var(--color-cool)]"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[var(--color-muted)] mb-1">Upper Clothing Color</label>
+                  <input
+                    type="text"
+                    value={upperColor}
+                    onChange={(e) => setUpperColor(e.target.value)}
+                    className="w-full bg-[var(--color-paper-3)] border border-[var(--color-rule-2)] rounded-[var(--radius-pill)] px-3 py-1.5 text-[var(--color-ink)] focus:outline-none focus:border-[var(--color-cool)]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[var(--color-muted)] mb-1">Lower Clothing Color</label>
+                  <input
+                    type="text"
+                    value={lowerColor}
+                    onChange={(e) => setLowerColor(e.target.value)}
+                    className="w-full bg-[var(--color-paper-3)] border border-[var(--color-rule-2)] rounded-[var(--radius-pill)] px-3 py-1.5 text-[var(--color-ink)] focus:outline-none focus:border-[var(--color-cool)]"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[var(--color-muted)] mb-1">Bag / Accessory</label>
+                  <input
+                    type="text"
+                    value={bagType}
+                    onChange={(e) => setBagType(e.target.value)}
+                    className="w-full bg-[var(--color-paper-3)] border border-[var(--color-rule-2)] rounded-[var(--radius-pill)] px-3 py-1.5 text-[var(--color-ink)] focus:outline-none focus:border-[var(--color-cool)]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[var(--color-muted)] mb-1">FIR / Lookout Reference</label>
+                  <input
+                    type="text"
+                    value={firRef}
+                    onChange={(e) => setFirRef(e.target.value)}
+                    className="w-full bg-[var(--color-paper-3)] border border-[var(--color-rule-2)] rounded-[var(--radius-pill)] px-3 py-1.5 text-[var(--color-ink)] focus:outline-none focus:border-[var(--color-cool)]"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[var(--color-muted)] mb-1">Photo / Mugshot (EXIF automatically sanitized)</label>
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png"
+                  onChange={(e) => setTargetPhoto(e.target.files ? e.target.files[0] : null)}
+                  className="w-full text-xs text-[var(--color-muted)] file:mr-2 file:py-1 file:px-3 file:rounded-[var(--radius-pill)] file:border-0 file:text-xs file:bg-[var(--color-paper-3)] file:text-[var(--color-ink-2)] cursor-pointer"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-3 border-t border-[var(--color-rule)]">
+                <button
+                  type="button"
+                  onClick={() => setShowAddModal(false)}
+                  className="px-3 py-1.5 rounded-[var(--radius-pill)] text-[var(--color-muted)] hover:text-[var(--color-ink)] border border-[var(--color-rule)] font-medium"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-1.5 rounded-[var(--radius-pill)] bg-[var(--color-accent)] text-[var(--color-accent-ink)] font-medium"
+                >
+                  Save and Register Target
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

@@ -1,0 +1,45 @@
+# GarudaSense
+
+[![GarudaSense CI](https://github.com/VrajeshChary/ciphercop/actions/workflows/ci.yml/badge.svg)](https://github.com/VrajeshChary/ciphercop/actions/workflows/ci.yml)
+[![GarudaSense CD](https://github.com/VrajeshChary/ciphercop/actions/workflows/cd.yml/badge.svg)](https://github.com/VrajeshChary/ciphercop/actions/workflows/cd.yml)
+
+CipherCop 2026, Track 1 · Hacksmiths United  
+M Vrajesh Chary, M Nithesh, Niteesh Reddy Garlapati, Sardar Jugraj Singh
+
+## Run locally
+
+From the repository root, install Python dependencies with `python -m pip install -r requirements.txt`. In `frontend`, run `npm ci` and `npm run build`. Start the application in one command from the root:
+
+```powershell
+python -m uvicorn backend.app:app --host 127.0.0.1 --port 8000
+```
+
+Open [the dashboard](http://127.0.0.1:8000) or [the API documentation](http://127.0.0.1:8000/docs). The active source directories are `backend` and `frontend`. The separate `garudasense` prototype and historical presentation files are snapshots.
+
+## Video replay & Computer Vision
+
+Select a bundled video or upload a clip. OpenCV decodes the selected source. On a supported CPU, high-resolution footage (`>= 960` px) uses `edgefirst-yolov8s-openvino-int8-cpu`, running full detection at least every third frame and optical-flow + normalized patch verification on intervening frames, with VisDrone YOLO11n / YOLOv8n OpenVINO and PyTorch fallbacks.
+
+- **Watchlist appearance matching**: `POST /api/v1/missions/{mission_id}/watchlist` extracts normalized upper/lower 16×8 HSV histograms and a 256-dim L2-normalized feature vector from uploaded crops or color descriptors (`upper_color`, `lower_color`). Live frames compute Bhattacharyya + cosine similarity per tracked ID alongside the per-ID Quality Gate decision (`face_px`, `laplacian_var`, `pitch_deg`, `frt_allowed`, `active_modality`). Deterministic HSV torso matching runs today at 14–18 FPS on CPU; neural OSNet/ArcFace embeddings are queued for Stage-3 Jetson mentoring.
+- **Crowd-flow & density overlay**: `show_flow_overlay=True` renders an 8×6 Farneback optical-flow and density grid directly onto processed frames (cyan normal, amber `>= 3.5` persons/m² or moderate turbulence, crimson `>= 4.5` persons/m² or high opposing angular variance) with motion-vector arrows.
+- **Privacy & telemetry**: Detected bystanders receive upper-body/head Gaussian blur in RAM. The bundled videos have no synchronized camera telemetry or ground-area calibration, so geographic location and physical crowd density report as unavailable unless telemetry is supplied via `POST /api/v1/telemetry`.
+
+### 4-Scene VisDrone Benchmark (`edgefirst-yolov8s-openvino-int8-cpu`, Intel Core i5-13450HX CPU)
+
+| Scene | Frames | False Positives | Precision | Recall | Partial Occlusion | Small & Occluded | CPU FPS |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Basketball court (`uav0000086_00000_v`) | 400 | 3,075 | 83.73% | 79.53% | 4,714 / 6,700 (70.36%) | 632 / 1,156 (54.67%) | 17.57 |
+| Original crossing (`uav0000339_00001_v`) | 275 | 1,558 | 67.43% | 58.84% | 1,676 / 3,397 (49.34%) | 98 / 396 (24.75%) | 14.74 |
+| 3rd crossing (`uav0000137_00458_v`) | 233 | 3,824 | 65.80% | 79.13% | 5,787 / 7,416 (78.03%) | 7 / 24 (29.17%) | 9.16 |
+| 4th crossing (`uav0000305_00000_v`) | 184 | 1,615 | 16.32% | 52.24% | 5 / 45 (11.11%) | 5 / 45 (11.11%) | 14.57 |
+
+*(Measured with `benchmarks/compare_visdrone.py` across decode, detection/patch-check, crowd analysis, privacy blur, and drawing, with `show_flow_overlay=False`.)*
+
+## Evidence Vault
+
+Select **Seal** (`POST /api/v1/evidence/seal/{mission_id}/{evidence_id}`) to persist the rolling processed-frame bundle and its `BSA-2023 Section 63(4)` PDF certificate (`{evidence_id}_BSA63.pdf`) to disk. Download the sealed bundle via `GET /api/v1/evidence/{evidence_id}/download_clip` (or `/bundle`) and the PDF via `GET /api/v1/evidence/{evidence_id}/download_pdf`. Upload any candidate file to `POST /api/v1/evidence/verify` (`multipart/form-data`) to compute its SHA-256 digest and compare it against the sealed record (`VERIFIED_INTACT` or `TAMPERING_DETECTED`).
+
+## Verify
+
+- `python -m pytest -v` (**51 passed**)
+- With the server running: `python tests/verify_video_replay.py` and `python tests/verify_full_stack.py` (10/10 checks). Set `GARUDASENSE_EVIDENCE_DIR` before starting the server to isolate a verification run.

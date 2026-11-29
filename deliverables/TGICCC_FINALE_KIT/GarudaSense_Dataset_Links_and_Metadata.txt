@@ -1,0 +1,15 @@
+GarudaSense — Dataset Links & Metadata (CipherCop 2026 Track 1)
+==================================================================
+
+1. Bundled Offline Demo & Validation Media (backend/media/):
+   - surveillance_sample_1.mp4                 (6,031,199 B)  — Urban surveillance sample 1
+   - surveillance_sample_2.mp4                 (6,406,124 B)  — Urban surveillance sample 2
+   - VisDrone-val-uav0000086_00000_v.avi       (72,577,774 B) — VisDrone2019-MOT-val Basketball Court
+   - VisDrone-val-uav0000339_00001_v.avi       (52,979,070 B) — VisDrone2019-MOT-val Urban Crossing
+
+2. Upstream VisDrone2019-MOT-val Source (for reproducing 4-scene benchmark):
+   - Pinned Mirror: https://huggingface.co/datasets/huseyincavus/visdrone2019-mot/tree/46a3dc80661a98deb796d886fef52042190ffbf1/VisDrone2019-MOT-val/VisDrone2019-MOT-val
+   - Evaluated Sequences: uav0000086_00000_v, uav0000339_00001_v, uav0000137_00458_v (held-out), uav0000305_00000_v
+
+3. Packaged Dataset Archive:
+   - deliverables/GarudaSense_Dataset_HacksmithsUnited.zip (27,584,609 B)

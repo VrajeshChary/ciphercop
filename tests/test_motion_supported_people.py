@@ -1,0 +1,73 @@
+import numpy as np
+import cv2
+
+from backend.aerial_detector import AerialPersonDetector
+from backend.edge_pipeline import blur_non_target_bystanders
+
+
+def state():
+    detector = AerialPersonDetector.__new__(AerialPersonDetector)
+    detector.reset()
+    return detector
+
+
+def test_motion_aligns_people_across_frames_without_replaying_missing_boxes():
+    detector = state()
+    random = np.random.default_rng(7)
+    patch = random.integers(0, 255, (24, 16), dtype=np.uint8)
+    first = np.zeros((80, 100), dtype=np.uint8)
+    second = first.copy()
+    first[28:52, 25:41] = patch
+    second[28:52, 35:51] = patch
+    detection = np.array([[50, 56, 82, 104, .54, 0]], np.float32)
+    assert len(detector.select(detection, first)) == 0
+    moved = detection.copy()
+    moved[:, [0, 2]] += 20
+    accepted = detector.select(moved, second)
+    assert len(accepted) == 1 and abs(accepted[0, 0] - 70) < 3
+    assert not len(detector.select(np.empty((0, 6), np.float32), second))
+    assert not len(detector.select(moved, second))
+
+
+def test_reset_clears_motion_and_vehicles_cannot_confirm_people():
+    detector = state()
+    gray = np.zeros((80, 100), np.uint8)
+    vehicle = np.array([[20, 10, 40, 60, .7, 3]], np.float32)
+    assert detector.select(vehicle, gray)[0, 5] == 2
+    weak = np.array([[20, 10, 40, 60, .5, 1]], np.float32)
+    assert not len(detector.select(weak, gray))
+    detector.reset()
+    assert not len(detector.select(weak, gray))
+
+
+def test_small_box_calibration_leaves_image_evidence_and_large_boxes_intact():
+    detector = state()
+    gray = np.zeros((80, 100), np.uint8)
+    rows = np.array([[10, 10, 30, 40, .9, 0], [60, 10, 80, 50, .9, 1]], np.float32)
+    found = detector.select(rows, gray)
+    np.testing.assert_array_equal(detector.previous, rows)
+    widths_heights = found[:, 2:4] - found[:, :2]
+    np.testing.assert_allclose(widths_heights, [[28.84, 29.355], [20.6, 41.2]], atol=.001)
+    np.testing.assert_allclose((found[:, :2] + found[:, 2:4]) / 2, [[20, 25], [70, 30]])
+
+
+def test_between_detector_passes_requires_current_pixels_and_refreshes_after_two_frames():
+    detector = state()
+    frame = np.zeros((120, 180, 3), dtype=np.uint8)
+    frame[30:70, 40:72] = np.random.default_rng(9).integers(0, 256, (40, 32, 3), dtype=np.uint8)
+    rows = np.array([[40, 30, 72, 70, .85, 0]], np.float32)
+    detector.proposals = lambda _: rows.copy()
+    for method in ("detector", "optical_flow_and_patch_check", "optical_flow_and_patch_check", "detector"):
+        assert len(detector.detect(frame)) == 1
+        assert detector.method == method
+    blank = np.zeros_like(frame)
+    assert not len(detector.detect(blank))
+    assert detector.method == "optical_flow_and_patch_check"
+
+
+def test_cached_mask_kernels_match_the_previous_privacy_blur():
+    frame = np.random.default_rng(15).integers(0, 256, (100, 100, 3), dtype=np.uint8)
+    expected = frame.copy()
+    expected[10:46, 15:45] = cv2.GaussianBlur(frame[10:46, 15:45], (31, 31), 12)
+    actual = blur_non_target_bystanders(frame, [(15, 10, 45, 90, False)])
+    np.testing.assert_allclose(actual, expected, atol=2)

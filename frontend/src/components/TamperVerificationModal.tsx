@@ -1,0 +1,242 @@
+import React, { useState } from 'react';
+import {
+  Shield,
+  ShieldCheck,
+  ShieldAlert,
+  Upload,
+  CheckCircle2,
+  XCircle,
+  FileCode,
+  Terminal,
+  RefreshCw,
+  X,
+  FileText,
+  Loader2
+} from 'lucide-react';
+import { SealedCertificate } from '../types';
+
+interface Props {
+  isOpen: boolean;
+  onClose: () => void;
+  sealedEvidence: SealedCertificate | null;
+}
+
+export const TamperVerificationModal: React.FC<Props> = ({
+  isOpen,
+  onClose,
+  sealedEvidence
+}) => {
+  const [candidateFile, setCandidateFile] = useState<File | null>(null);
+  const [isVerifying, setIsVerifying] = useState(false);
+  const [verificationResult, setVerificationResult] = useState<any>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  if (!isOpen || !sealedEvidence) return null;
+
+  const evId = sealedEvidence?.evidence_id ?? '';
+
+  // 1. Verify original file stored on server disk
+  const handleVerifyOriginalDisk = async () => {
+    setIsVerifying(true);
+    setVerificationResult(null);
+    setErrorMsg(null);
+    try {
+      const res = await fetch(`/api/v1/evidence/${encodeURIComponent(evId)}/verify-original`, { method: 'POST' });
+      if (!res.ok) {
+        const problem = await res.json().catch(() => null);
+        throw new Error(typeof problem?.detail === 'string' ? problem.detail : `Verification failed (HTTP ${res.status}).`);
+      }
+      const data = await res.json();
+      setVerificationResult(data);
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Verification request failed');
+    } finally {
+      setIsVerifying(false);
+    }
+  };
+
+  // 2. Upload any candidate file from user's machine to compute real SHA-256 and test match
+  const handleUploadAndVerify = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!candidateFile) return;
+
+    setIsVerifying(true);
+    setVerificationResult(null);
+    setErrorMsg(null);
+    const fd = new FormData();
+    fd.append('evidence_id', evId);
+    fd.append('file', candidateFile);
+
+    try {
+      const res = await fetch('/api/v1/evidence/verify', {
+        method: 'POST',
+        body: fd
+      });
+      if (!res.ok) {
+        const problem = await res.json().catch(() => null);
+        throw new Error(typeof problem?.detail === 'string' ? problem.detail : `Verification failed (HTTP ${res.status}).`);
+      }
+      const data = await res.json();
+      setVerificationResult(data);
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Verification failed');
+    } finally {
+      setIsVerifying(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 select-none">
+      <div className="bg-white border border-slate-200 rounded-lg max-w-2xl w-full p-5 space-y-4 shadow-xl">
+        {/* Modal Header */}
+        <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+          <div className="flex items-center gap-2.5">
+            <div className="p-2 rounded bg-blue-50 text-blue-700 border border-blue-200">
+              <Shield className="w-5 h-5" />
+            </div>
+            <div>
+              <h2 className="text-slate-900 font-semibold text-sm">
+                Evidence file verification
+              </h2>
+              <div className="text-[11px] text-slate-500">
+                Compare a file with its sealed SHA-256 digest
+              </div>
+            </div>
+          </div>
+          <button
+            onClick={onClose}
+            aria-label="Close tamper verification modal"
+            title="Close"
+            className="text-slate-400 hover:text-slate-700 p-1 rounded"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* Evidence Target Details */}
+        <div className="bg-slate-50 p-3 rounded-md border border-slate-200 flex flex-wrap items-center justify-between text-xs measured gap-2">
+          <div>
+            <span className="text-slate-500">Target Evidence Record: </span>
+            <span className="text-blue-700 font-semibold">{evId}</span>
+          </div>
+          <div className="text-slate-500 text-[11px]">
+            Expected SHA-256 Digest: <span className="text-slate-800 font-mono truncate max-w-xs">{sealedEvidence?.raw_file_sha256?.substring(0, 16)}...</span>
+          </div>
+        </div>
+
+        {/* Verification Controls */}
+        <div className="bg-slate-50 p-4 rounded-lg border border-slate-200 space-y-3">
+          <div className="text-xs font-semibold text-slate-900 flex items-center gap-1.5">
+            <Terminal className="w-4 h-4 text-blue-600" />
+            <span>Authentic Verification Methods (Real File Hashing)</span>
+          </div>
+          <p className="text-slate-600 text-xs leading-relaxed">
+            Every verification computes the genuine NIST SHA-256 hash of actual file bytes on disk or in the uploaded payload and validates against the unsigned integrity report.
+          </p>
+
+          <div className="pt-1">
+            <button
+              onClick={handleVerifyOriginalDisk}
+              disabled={isVerifying}
+              className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-md bg-blue-600 hover:bg-blue-700 text-white font-medium text-xs transition-colors shadow-xs disabled:opacity-50"
+            >
+              <ShieldCheck className="w-4 h-4" />
+              <span>{isVerifying ? 'Computing SHA-256...' : 'Verify Original Stored Record on Server Disk'}</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Candidate File Upload Form */}
+        <form onSubmit={handleUploadAndVerify} className="bg-slate-50 p-4 rounded-lg border border-slate-200 space-y-2.5 text-xs">
+          <label className="block font-medium text-slate-700">
+            Choose a copy of the sealed bundle to verify
+          </label>
+          <div className="flex items-center gap-2">
+            <input
+              type="file"
+              accept="*/*"
+              disabled={isVerifying}
+                  onChange={(e) => { setCandidateFile(e.target.files?.[0] ?? null); setVerificationResult(null); setErrorMsg(null); }}
+              className="flex-1 text-xs text-slate-600 file:mr-2 file:py-1 file:px-3 file:rounded file:border file:border-slate-300 file:text-xs file:bg-white file:text-slate-700 cursor-pointer"
+            />
+            <button
+              type="submit"
+              disabled={!candidateFile || isVerifying}
+              className="flex items-center gap-1.5 px-4 py-1.5 rounded-md bg-slate-900 hover:bg-slate-800 text-white font-medium text-xs transition-colors disabled:opacity-40"
+            >
+              {isVerifying && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+              <span>{isVerifying ? 'Verifying...' : 'Verify File'}</span>
+            </button>
+          </div>
+        </form>
+
+        {/* Error message banner */}
+        {errorMsg && (
+          <div className="p-3 rounded-md bg-red-50 border border-red-200 text-red-800 text-xs">
+            {errorMsg}
+          </div>
+        )}
+
+        {/* Verification Result Card */}
+        {verificationResult?.evidence_id === evId && (
+          <div className={`p-4 rounded-lg border ${
+            verificationResult.status === 'VERIFIED_INTACT'
+              ? 'bg-emerald-50 border-emerald-300'
+              : 'bg-red-50 border-red-300'
+          }`}>
+            <div className="flex items-start gap-3">
+              {verificationResult.status === 'VERIFIED_INTACT' ? (
+                <CheckCircle2 className="w-5 h-5 text-emerald-600 flex-shrink-0 mt-0.5" />
+              ) : (
+                <XCircle className="w-5 h-5 text-red-600 flex-shrink-0 mt-0.5" />
+              )}
+              <div className="space-y-1.5 text-xs flex-1">
+                <div className="font-bold text-sm text-slate-900">
+                  {verificationResult.status === 'VERIFIED_INTACT'
+                    ? 'Digest matches sealed bundle'
+                    : 'Digest differs from sealed bundle'}
+                </div>
+                <div className="text-[11px] text-slate-600 leading-relaxed">
+                  {verificationResult.message}
+                </div>
+
+                <div className="pt-2 space-y-1 measured text-[11px] bg-white/70 p-2.5 rounded border border-slate-200">
+                  <div className="truncate">
+                    <span className="text-slate-500">File Examined: </span>
+                    <span className="text-slate-800 font-semibold">{verificationResult.filename}</span>
+                    <span className="text-slate-400"> ({verificationResult.candidate_size_bytes} bytes)</span>
+                  </div>
+                  <div className="break-all font-mono">
+                    <span className="text-slate-500">Expected SHA-256: </span>
+                    <span className="text-slate-800">{verificationResult.expected_sha256}</span>
+                  </div>
+                  <div className="break-all font-mono">
+                    <span className="text-slate-500">Computed SHA-256: </span>
+                    <span className={verificationResult.status === 'VERIFIED_INTACT' ? 'text-emerald-700 font-semibold' : 'text-red-700 font-semibold'}>
+                      {verificationResult.computed_sha256}
+                    </span>
+                  </div>
+                  {verificationResult.tamper_details && (
+                    <div className="mt-1 pt-1 border-t border-slate-200 text-red-700 font-mono text-[10px]">
+                      First Altered Byte Offset: {verificationResult.tamper_details.first_altered_byte_offset} (Expected: {verificationResult.tamper_details.expected_byte_hex}, Got: {verificationResult.tamper_details.altered_byte_hex})
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Modal Footer */}
+        <div className="flex items-center justify-end pt-2 border-t border-slate-100">
+          <button
+            onClick={onClose}
+            className="px-4 py-1.5 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium text-xs transition-colors"
+          >
+            Close
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};

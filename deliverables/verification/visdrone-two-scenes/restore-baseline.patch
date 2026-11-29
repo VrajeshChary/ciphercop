@@ -1,0 +1,80 @@
+--- a/backend/edge_pipeline.py
++++ b/backend/edge_pipeline.py
+@@ -1,11 +1,8 @@
+ import os
+-import hashlib
+-import logging
+ import cv2
+ import threading
+ import numpy as np
+ from dataclasses import dataclass
+-from pathlib import Path
+ from typing import Tuple, Dict, List, Optional, Any, Union
+ 
+ @dataclass
+@@ -149,7 +146,6 @@
+         self.weights_path = weights_path
+         self.inference_size = inference_size
+         self.yolo_model = None
+-        self.aerial_cpu_model = None
+         self.hog_detector = None
+         self.detector_backend = "none"
+         self.cap = None
+@@ -166,20 +162,6 @@
+                 self.detector_backend = "yolov8"
+             except Exception as e:
+                 print(f"[CVPipeline] Ultralytics load error: {e}")
+-
+-        # Use the quantized export only with its exact source weights. Custom
+-        # weights and explicit benchmark sizes keep their normal PyTorch path.
+-        weights = Path(weights_path).resolve()
+-        optimized = weights.parent / "models" / "yolov8n_int8_openvino_model"
+-        manifest = optimized / "source-sha256.txt"
+-        if self.yolo_model is not None and inference_size is None and manifest.is_file():
+-            try:
+-                import openvino as ov
+-                compatible = hashlib.sha256(weights.read_bytes()).hexdigest() == manifest.read_text().strip()
+-                if compatible and "CPU" in ov.Core().available_devices:
+-                    self.aerial_cpu_model = YOLO(str(optimized), task="detect")
+-            except (ImportError, RuntimeError, OSError, ValueError) as exc:
+-                logging.getLogger(__name__).warning("Using PyTorch detector: %s", exc)
+ 
+         # 2. If YOLO not loaded, initialize OpenCV HOG pedestrian detector as genuine fallback
+         if self.yolo_model is None:
+@@ -224,29 +206,14 @@
+ 
+         if self.yolo_model is not None:
+             try:
+-                high_resolution = max(h, w) >= 960
+-                optimized = high_resolution and self.aerial_cpu_model is not None
+-                if optimized:
+-                    try:
+-                        results = self.aerial_cpu_model(frame, imgsz=1536, classes=[0, 2],
+-                                                        conf=0.12, device="intel:cpu", verbose=False)
+-                    except Exception as exc:
+-                        # The CPU plugin compiles on first use. Retry this same
+-                        # frame on PyTorch if the local runtime cannot execute it.
+-                        logging.getLogger(__name__).warning("Disabling OpenVINO detector: %s", exc)
+-                        self.aerial_cpu_model = None
+-                        optimized = False
+-                if not optimized:
+-                    size = self.inference_size or (960 if high_resolution else 480)
+-                    results = self.yolo_model(frame, imgsz=size, classes=[0, 2], conf=0.25, verbose=False)
+-                self.detector_backend = "yolov8-openvino-int8-cpu" if optimized else "yolov8"
++                # Retain more source detail for distant people in HD footage.
++                size = self.inference_size or (960 if max(h, w) >= 960 else 480)
++                results = self.yolo_model(frame, imgsz=size, classes=[0, 2], conf=0.25, verbose=False)
+                 if results and len(results) > 0 and results[0].boxes:
+-                    for row in results[0].boxes.data.cpu().numpy():
+-                        coords = row[:4]
+-                        conf, cls_id = float(row[4]), int(row[5])
+-                        # Apply the lower cutoff only to small person boxes in source pixels.
+-                        if optimized and conf < 0.25 and (cls_id != 0 or coords[3] - coords[1] >= 40):
+-                            continue
++                    for box in results[0].boxes:
++                        coords = box.xyxy[0].cpu().numpy()
++                        cls_id = int(box.cls[0].item())
++                        conf = float(box.conf[0].item())
+                         x1, y1 = max(0, int(coords[0])), max(0, int(coords[1]))
+                         x2, y2 = min(w, int(coords[2])), min(h, int(coords[3]))
+                         box_w = x2 - x1

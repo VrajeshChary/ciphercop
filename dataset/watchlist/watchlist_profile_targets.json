@@ -1,0 +1,30 @@
+[
+  {
+    "target_id": "TRK-01",
+    "target_name": "Devendra Patel (Lookout #2026/88)",
+    "upper_color": "Navy Blue",
+    "lower_color": "Black Denim",
+    "bag_type": "Tactical Backpack",
+    "fir_reference": "FIR 402/2026 PS Ramgopalpet",
+    "hsv_signature": {
+      "upper_h_range": [100, 130],
+      "upper_s_range": [120, 255],
+      "upper_v_range": [50, 180]
+    },
+    "registered_at": "2026-11-19T18:00:00Z"
+  },
+  {
+    "target_id": "TRK-02",
+    "target_name": "Associate POI (Lookout #2026/91)",
+    "upper_color": "Crimson Red",
+    "lower_color": "Khaki Cargo",
+    "bag_type": "Duffel Bag",
+    "fir_reference": "FIR 415/2026 PS Ramgopalpet",
+    "hsv_signature": {
+      "upper_h_range": [0, 15],
+      "upper_s_range": [150, 255],
+      "upper_v_range": [100, 255]
+    },
+    "registered_at": "2026-11-19T18:30:00Z"
+  }
+]

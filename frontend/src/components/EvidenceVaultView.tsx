@@ -1,0 +1,290 @@
+import React, { useState } from 'react';
+import { SealedCertificate } from '../types';
+import {
+  Lock,
+  Download,
+  ShieldCheck,
+  ShieldAlert,
+  FileCheck,
+  Hash,
+  FileText,
+  Terminal,
+  CheckCircle2,
+  XCircle,
+  RefreshCw,
+  Upload
+} from 'lucide-react';
+
+interface Props {
+  sealedEvidence: SealedCertificate | null;
+  onSealBuffer: () => void;
+  isSealing: boolean;
+  ringBufferCount: number;
+}
+
+export const EvidenceVaultView: React.FC<Props> = ({
+  sealedEvidence,
+  onSealBuffer,
+  isSealing,
+  ringBufferCount
+}) => {
+  const [isVerifying, setIsVerifying] = useState(false);
+  const [verificationResult, setVerificationResult] = useState<any>(null);
+  const [candidateFile, setCandidateFile] = useState<File | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const evId = sealedEvidence?.evidence_id ?? '';
+
+  // 1. Verify original stored evidence file on disk
+  const handleVerifyOriginalDisk = async () => {
+    setIsVerifying(true);
+    setVerificationResult(null);
+    setErrorMsg(null);
+    try {
+      const res = await fetch(`/api/v1/evidence/${encodeURIComponent(evId)}/verify-original`, { method: 'POST' });
+      if (!res.ok) {
+        const problem = await res.json().catch(() => null);
+        throw new Error(typeof problem?.detail === 'string' ? problem.detail : `Verification failed (HTTP ${res.status}).`);
+      }
+      const data = await res.json();
+      setVerificationResult(data);
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Verification request failed');
+    } finally {
+      setIsVerifying(false);
+    }
+  };
+
+  // 2. User candidate file upload for independent cryptographic re-hashing
+  const handleUploadAndVerify = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!candidateFile) return;
+
+    setIsVerifying(true);
+    setVerificationResult(null);
+    setErrorMsg(null);
+    const fd = new FormData();
+    fd.append('evidence_id', evId);
+    fd.append('file', candidateFile);
+
+    try {
+      const res = await fetch('/api/v1/evidence/verify', {
+        method: 'POST',
+        body: fd
+      });
+      if (!res.ok) {
+        const problem = await res.json().catch(() => null);
+        throw new Error(typeof problem?.detail === 'string' ? problem.detail : `Verification failed (HTTP ${res.status}).`);
+      }
+      const data = await res.json();
+      setVerificationResult(data);
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Verification failed');
+    } finally {
+      setIsVerifying(false);
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      {/* 1. Header Banner */}
+      <div className="bg-white p-5 rounded-lg border border-slate-200 shadow-sm flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <div className="flex items-center gap-2">
+            <h2 className="text-lg font-bold text-slate-900">Evidence vault</h2>
+            <span className="px-2 py-0.5 rounded text-xs font-semibold bg-blue-50 text-blue-700 border border-blue-200">
+              SHA-256 integrity checks
+            </span>
+          </div>
+          <p className="text-xs text-slate-500 mt-1">
+            Seal recent frames and compare an exported bundle against its recorded SHA-256 digest.
+            Airborne circular buffers are cryptographically hashed in volatile RAM to preserve chain-of-custody without unauthorized storage writes.
+          </p>
+        </div>
+
+        {/* Circular RAM Buffer Lock CTA */}
+        <div className="flex items-center gap-3 bg-slate-50 p-2.5 rounded-lg border border-slate-200">
+          <div className="text-xs text-right hidden sm:block">
+            <div className="text-slate-500 text-[11px]">Volatile Ring Buffer:</div>
+            <div className="font-semibold text-slate-900 measured">{ringBufferCount} / 450 frames</div>
+          </div>
+          <button
+            onClick={onSealBuffer}
+            disabled={isSealing || !ringBufferCount}
+            className="flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-md text-xs font-semibold shadow-sm transition-colors disabled:opacity-50"
+          >
+            <Lock className="w-4 h-4" />
+            <span>{isSealing ? 'Sealing Cryptographic Buffer...' : 'Seal buffered frames'}</span>
+          </button>
+        </div>
+      </div>
+
+      {/* 2. Sealed Evidence Certificate Card */}
+      {sealedEvidence ? (
+        <div className="bg-white p-5 rounded-lg border border-slate-200 shadow-sm space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
+            <div>
+              <div className="flex items-center gap-2">
+                <FileCheck className="w-5 h-5 text-emerald-600" />
+                <h3 className="font-bold text-slate-900 text-base">
+                  Sealed evidence: {sealedEvidence.evidence_id}
+                </h3>
+                <span className="px-2 py-0.5 rounded text-xs font-semibold bg-emerald-100 text-emerald-800 border border-emerald-300">
+                  SEALED
+                </span>
+              </div>
+              <div className="text-xs text-slate-500 mt-0.5">
+                Mission: <span className="text-slate-700 font-medium">{sealedEvidence.mission_id}</span> ·
+                Device: <span className="text-slate-700 font-medium">{sealedEvidence.device_identifier}</span> ·
+                Sealed At: <span className="text-slate-700 font-medium measured">{new Date(sealedEvidence.sealed_utc).toLocaleString()}</span>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <a
+                href={`/api/v1/evidence/${sealedEvidence.evidence_id}/download_pdf`}
+                target="_blank"
+                rel="noreferrer"
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium transition-colors shadow-xs"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Download integrity report</span>
+              </a>
+              <a className="text-xs font-semibold text-blue-700 underline" href={`/api/v1/evidence/${encodeURIComponent(evId)}/bundle`} download>
+                Download sealed bundle
+              </a>
+            </div>
+          </div>
+
+          {/* Cryptographic Ledger Details Grid */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+            <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 space-y-1.5">
+              <div className="text-slate-500 font-medium flex items-center gap-1">
+                <Hash className="w-3.5 h-3.5 text-blue-600" />
+                <span>Raw Frame Bitstream SHA-256 Digest:</span>
+              </div>
+              <div className="font-mono text-slate-900 break-all text-[11px] bg-white p-2 rounded border border-slate-200 select-all">
+                {sealedEvidence.raw_file_sha256}
+              </div>
+              <div className="text-[11px] text-slate-500">
+                File Size: <span className="font-semibold text-slate-700 measured">{sealedEvidence.raw_file_size_bytes} bytes</span> ·
+                Total Frames: <span className="font-semibold text-slate-700 measured">{sealedEvidence.total_frames_sealed}</span>
+              </div>
+            </div>
+
+            <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 space-y-1.5">
+              <div className="text-slate-500 font-medium flex items-center gap-1">
+                <Hash className="w-3.5 h-3.5 text-emerald-600" />
+                <span>SHA-256 of frame digests:</span>
+              </div>
+              <div className="font-mono text-slate-900 break-all text-[11px] bg-white p-2 rounded border border-slate-200 select-all">
+                {sealedEvidence.merkle_root_sha256}
+              </div>
+              <div className="text-[11px] text-slate-500 truncate">
+                Chained Ledger Hash: <span className="font-mono text-slate-700">{sealedEvidence.chained_ledger_sha256?.substring(0, 24)}...</span>
+              </div>
+            </div>
+          </div>
+
+          <p className="text-sm text-slate-600">
+            Unsigned integrity report · {sealedEvidence.total_frames_sealed} frames over {sealedEvidence.buffer_duration_seconds.toFixed(3)} seconds of ingestion.
+          </p>
+
+          {/* 3. Live Bitstream Tamper Verification Section */}
+          <div className="mt-4 pt-4 border-t border-slate-200 space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
+                <Terminal className="w-4 h-4 text-blue-600" />
+                <span>Cryptographic Verification & Authenticity Check</span>
+              </div>
+              <button
+                onClick={handleVerifyOriginalDisk}
+                disabled={isVerifying}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200 text-xs font-semibold transition-colors disabled:opacity-50"
+              >
+                <ShieldCheck className="w-4 h-4" />
+                <span>{isVerifying ? 'Verifying...' : 'Verify Stored Record on Disk'}</span>
+              </button>
+            </div>
+
+            {/* Candidate File Upload Form */}
+            <form onSubmit={handleUploadAndVerify} className="bg-slate-50 p-4 rounded-lg border border-slate-200 space-y-2 text-xs">
+              <label className="block font-medium text-slate-700">
+                Choose a copy of the sealed bundle to verify
+              </label>
+              <div className="flex items-center gap-2">
+                <input
+                  type="file"
+                  accept="*/*"
+                  disabled={isVerifying}
+                  onChange={(e) => { setCandidateFile(e.target.files?.[0] ?? null); setVerificationResult(null); setErrorMsg(null); }}
+                  className="flex-1 text-xs text-slate-600 file:mr-2 file:py-1 file:px-3 file:rounded file:border file:border-slate-300 file:text-xs file:bg-white file:text-slate-700 cursor-pointer"
+                />
+                <button
+                  type="submit"
+                  disabled={!candidateFile || isVerifying}
+                  className="px-4 py-1.5 rounded-md bg-slate-900 hover:bg-slate-800 text-white font-medium text-xs transition-colors disabled:opacity-40"
+                >
+                  {isVerifying ? 'Hashing...' : 'Upload & Verify'}
+                </button>
+              </div>
+            </form>
+
+            {errorMsg && (
+              <div className="p-3 rounded-md bg-red-50 border border-red-200 text-red-800 text-xs">
+                {errorMsg}
+              </div>
+            )}
+
+            {/* Verification Result */}
+            {verificationResult?.evidence_id === evId && (
+              <div className={`p-4 rounded-lg border ${
+                verificationResult.status === 'VERIFIED_INTACT'
+                  ? 'bg-emerald-50 border-emerald-300'
+                  : 'bg-red-50 border-red-300'
+              }`}>
+                <div className="flex items-start gap-3">
+                  {verificationResult.status === 'VERIFIED_INTACT' ? (
+                    <CheckCircle2 className="w-5 h-5 text-emerald-600 flex-shrink-0 mt-0.5" />
+                  ) : (
+                    <XCircle className="w-5 h-5 text-red-600 flex-shrink-0 mt-0.5" />
+                  )}
+                  <div className="space-y-1 text-xs flex-1">
+                    <div className="font-bold text-sm text-slate-900">
+                      {verificationResult.status === 'VERIFIED_INTACT'
+                        ? 'Digest matches sealed bundle'
+                        : 'Digest differs from sealed bundle'}
+                    </div>
+                    <div className="text-slate-600 leading-relaxed text-[11px]">
+                      {verificationResult.message}
+                    </div>
+                    <div className="pt-2 font-mono text-[11px] space-y-1 bg-white/70 p-2.5 rounded border border-slate-200">
+                      <div className="truncate">
+                        <span className="text-slate-500">File: </span>
+                        <span className="text-slate-800">{verificationResult.filename} ({verificationResult.candidate_size_bytes} bytes)</span>
+                      </div>
+                      <div className="truncate">
+                        <span className="text-slate-500">Expected SHA-256: </span>
+                        <span className="text-slate-800">{verificationResult.expected_sha256}</span>
+                      </div>
+                      <div className="truncate">
+                        <span className="text-slate-500">Computed SHA-256: </span>
+                        <span className={verificationResult.status === 'VERIFIED_INTACT' ? 'text-emerald-700 font-bold' : 'text-red-700 font-bold'}>
+                          {verificationResult.computed_sha256}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      ) : (
+        <div className="bg-white p-12 rounded-lg border border-slate-200 text-center text-slate-500 text-xs">
+          No sealed evidence records locked yet. Click "Seal buffered frames" above to lock an authentic forensic snapshot.
+        </div>
+      )}
+    </div>
+  );
+};

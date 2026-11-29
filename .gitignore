@@ -1,0 +1,31 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Node / Frontend
+frontend/node_modules/
+frontend/dist/
+npm-debug.log*
+
+# Runtime & Forensic Data
+backend/evidence_storage/
+backend/logs/
+*.db
+*.sqlite3
+*.sqlite
+
+# Secrets & Environment
+.env
+.env.local
+.env.*.local
+
+# Oversized Deliverables & Scratch Archives
+deliverables/*.zip
+deliverables/TGICCC_FINALE_KIT/*.zip
+*.zip

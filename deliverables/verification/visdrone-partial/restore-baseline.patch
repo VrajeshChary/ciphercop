@@ -1,0 +1,183 @@
+--- a/backend/edge_pipeline.py
++++ b/backend/edge_pipeline.py
+@@ -4,12 +4,9 @@
+ import cv2
+ import threading
+ import numpy as np
+-from concurrent.futures import ThreadPoolExecutor
+ from dataclasses import dataclass
+-from functools import lru_cache
+ from pathlib import Path
+ from backend.aerial_support import AerialSupport
+-from backend.aerial_detector import AerialPersonDetector
+ from typing import Tuple, Dict, List, Optional, Any, Union
+ 
+ @dataclass
+@@ -58,7 +55,17 @@
+     return QualityGateResult(False, reason, modality, blur_var, w, h)
+ 
+ 
+-def _image_motion(prev_gray, curr_gray):
++def analyze_crowd_turbulence(
++    prev_gray: Optional[np.ndarray],
++    curr_gray: np.ndarray,
++    person_count: int,
++    ground_area_m2: Optional[float]
++) -> Dict:
++    """Describe image motion and estimate density only with a known ground area."""
++    density_ppm2 = None
++    if ground_area_m2 is not None and np.isfinite(ground_area_m2) and ground_area_m2 > 0:
++        density_ppm2 = person_count / ground_area_m2
++
+     angular_std = None
+     mean_speed = None
+     if prev_gray is not None and prev_gray.shape == curr_gray.shape:
+@@ -73,21 +80,6 @@
+         active_mask = mag > 0.8
+         angular_std = float(np.std(ang[active_mask])) if np.any(active_mask) else 0.0
+         mean_speed = float(np.mean(mag[active_mask])) if np.any(active_mask) else 0.0
+-    return angular_std, mean_speed
+-
+-
+-def analyze_crowd_turbulence(
+-    prev_gray: Optional[np.ndarray],
+-    curr_gray: np.ndarray,
+-    person_count: int,
+-    ground_area_m2: Optional[float],
+-    measured_motion=None,
+-) -> Dict:
+-    """Describe image motion and estimate density only with a known ground area."""
+-    density_ppm2 = None
+-    if ground_area_m2 is not None and np.isfinite(ground_area_m2) and ground_area_m2 > 0:
+-        density_ppm2 = person_count / ground_area_m2
+-    angular_std, mean_speed = measured_motion if measured_motion is not None else _image_motion(prev_gray, curr_gray)
+ 
+     # High angular variance + high density signals opposing crowd streams / crush hazard
+     if density_ppm2 is None:
+@@ -106,11 +98,6 @@
+         "mean_motion_speed": round(mean_speed, 2) if mean_speed is not None else None,
+         "alert_level": alert_level
+     }
+-
+-@lru_cache(maxsize=16)
+-def _privacy_kernel(size: int):
+-    return cv2.getGaussianKernel(size, 12, cv2.CV_32F)
+-
+ 
+ def blur_non_target_bystanders(
+     frame: np.ndarray,
+@@ -137,9 +124,7 @@
+                 if roi.size > 0:
+                     kw = max(3, (roi.shape[1] // 2) * 2 + 1)
+                     kh = max(3, (roi.shape[0] // 2) * 2 + 1)
+-                    out[cy1:cy2, cx1:cx2] = cv2.sepFilter2D(
+-                        roi, -1, _privacy_kernel(min(31, kw)), _privacy_kernel(min(31, kh))
+-                    )
++                    out[cy1:cy2, cx1:cx2] = cv2.GaussianBlur(roi, (min(31, kw), min(31, kh)), 12)
+     return out
+ 
+ def extract_color_descriptor(img: np.ndarray) -> Dict[str, float]:
+@@ -167,8 +152,6 @@
+         self.yolo_model = None
+         self.aerial_cpu_model = None
+         self.aerial_specialist = None
+-        self.aerial_person_detector = None
+-        self.motion_worker = None
+         self.aerial_support = AerialSupport()
+         self.hog_detector = None
+         self.detector_backend = "none"
+@@ -201,10 +184,6 @@
+                     specialist = optimized.parent / "visdrone11n_int8_openvino_model"
+                     if (specialist / "visdrone11n.xml").is_file():
+                         self.aerial_specialist = YOLO(str(specialist), task="detect")
+-                    model_path = optimized.parent / "edgefirst_yolov8s_int8" / "detector.xml"
+-                    if model_path.is_file():
+-                        self.aerial_person_detector = AerialPersonDetector(model_path)
+-                        self.motion_worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="crowd-motion")
+             except (ImportError, RuntimeError, OSError, ValueError) as exc:
+                 logging.getLogger(__name__).warning("Using PyTorch detector: %s", exc)
+ 
+@@ -237,8 +216,6 @@
+             self.pending_frame = first_frame
+             self.prev_gray = None
+             self.aerial_support.reset()
+-            if self.aerial_person_detector is not None:
+-                self.aerial_person_detector.reset()
+             self.frame_index = 0
+             self.total_frames = int(candidate.get(cv2.CAP_PROP_FRAME_COUNT))
+             self.fps = float(candidate.get(cv2.CAP_PROP_FPS))
+@@ -257,15 +234,7 @@
+                 high_resolution = max(h, w) >= 960
+                 optimized = high_resolution and self.aerial_cpu_model is not None
+                 specialist_active = optimized and self.aerial_specialist is not None
+-                motion_active = optimized and self.aerial_person_detector is not None
+-                if motion_active:
+-                    try:
+-                        rows = self.aerial_person_detector.detect(frame)
+-                    except Exception as exc:
+-                        logging.getLogger(__name__).warning("Disabling EdgeFirst aerial detector: %s", exc)
+-                        self.aerial_person_detector = None
+-                        motion_active = False
+-                if specialist_active and not motion_active:
++                if specialist_active:
+                     try:
+                         size = self.aerial_support.input_size(frame)
+                         result = self.aerial_specialist(frame, imgsz=size, classes=[0, 1, 3],
+@@ -276,7 +245,7 @@
+                         self.aerial_specialist = None
+                         self.aerial_support.reset()
+                         specialist_active = False
+-                if optimized and not (motion_active or specialist_active):
++                if optimized and not specialist_active:
+                     try:
+                         results = self.aerial_cpu_model(frame, imgsz=1536, classes=[0, 2],
+                                                         conf=0.12, device="intel:cpu", verbose=False)
+@@ -289,9 +258,7 @@
+                 if not optimized:
+                     size = self.inference_size or (960 if high_resolution else 480)
+                     results = self.yolo_model(frame, imgsz=size, classes=[0, 2], conf=0.25, verbose=False)
+-                if motion_active:
+-                    self.detector_backend = self.aerial_person_detector.backend
+-                elif specialist_active:
++                if specialist_active:
+                     self.detector_backend = "visdrone-yolo11n-openvino-int8-cpu"
+                 else:
+                     self.detector_backend = "yolov8-openvino-int8-cpu" if optimized else "yolov8"
+@@ -301,7 +268,7 @@
+                         coords = row[:4]
+                         conf, cls_id = float(row[4]), int(row[5])
+                         # Apply the lower cutoff only to small person boxes in source pixels.
+-                        if optimized and not (specialist_active or motion_active) and conf < 0.25 and (cls_id != 0 or coords[3] - coords[1] >= 40):
++                        if optimized and not specialist_active and conf < 0.25 and (cls_id != 0 or coords[3] - coords[1] >= 40):
+                             continue
+                         x1, y1 = max(0, int(coords[0])), max(0, int(coords[1]))
+                         x2, y2 = min(w, int(coords[2])), min(h, int(coords[3]))
+@@ -383,26 +350,18 @@
+                     self.prev_gray = None
+                     self.frame_index = 0
+                     self.aerial_support.reset()
+-                    if self.aerial_person_detector is not None:
+-                        self.aerial_person_detector.reset()
+                 if not ok or frame is None:
+                     raise RuntimeError("Video frame could not be decoded")
+             self.frame_index += 1
+-            gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+-            motion = None
+-            if self.motion_worker is not None and self.aerial_person_detector is not None and max(frame.shape[:2]) >= 960:
+-                motion = self.motion_worker.submit(_image_motion, self.prev_gray, gray)
+             detections = self.detect_pedestrians(frame)
+             people = [d for d in detections if d["cls_id"] == 0]
++            gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+             crowd = analyze_crowd_turbulence(
+-                self.prev_gray, gray, len(people), telemetry.get("ground_area_m2"),
+-                measured_motion=motion.result() if motion is not None else None,
++                self.prev_gray, gray, len(people), telemetry.get("ground_area_m2")
+             )
+             self.prev_gray = gray
+             crowd["source_frame"] = self.frame_index
+             crowd["detector_backend"] = self.detector_backend
+-            if self.aerial_person_detector is not None and self.detector_backend == self.aerial_person_detector.backend:
+-                crowd["detection_method"] = self.aerial_person_detector.method
+             quality = evaluate_face_quality_gate(
+                 people[0]["crop"] if people else None,
+                 telemetry.get("pitch_deg"),

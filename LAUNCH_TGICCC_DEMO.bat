@@ -1,0 +1,43 @@
+@echo off
+setlocal enabledelayedexpansion
+cd /d "%~dp0"
+
+echo ============================================================
+echo   GarudaSense - TGICCC Offline Command Console Launcher
+echo   CipherCop 2026 Track 1 ^| Team Hacksmiths United
+echo ============================================================
+
+if exist ".venv\Scripts\activate.bat" (
+    echo [1/4] Activating local .venv...
+    call ".venv\Scripts\activate.bat"
+) else (
+    echo [1/4] Using system Python...
+)
+
+if exist "scripts\preflight_tgiccc.py" (
+    echo [2/4] Running TGICCC pre-flight verification...
+    python scripts\preflight_tgiccc.py
+    if errorlevel 1 (
+        echo [ERROR] Pre-flight check failed. Resolve errors above before launching.
+        pause
+        exit /b 1
+    )
+) else (
+    echo [2/4] Skipping pre-flight script (not found).
+)
+
+echo [3/4] Starting GarudaSense Command Gateway on http://127.0.0.1:8000 ...
+start "GarudaSense Gateway" /min cmd /c "python -m uvicorn backend.app:app --host 127.0.0.1 --port 8000"
+
+echo [4/4] Waiting for /healthz HTTP 200...
+powershell -NoProfile -Command "for ($i=0; $i -lt 30; $i++) { Start-Sleep -Milliseconds 500; try { $r = Invoke-WebRequest -Uri 'http://127.0.0.1:8000/healthz' -UseBasicParsing -TimeoutSec 2; if ($r.StatusCode -eq 200) { exit 0 } } catch {} }; exit 1"
+if errorlevel 1 (
+    echo [ERROR] Server did not respond on http://127.0.0.1:8000/healthz
+    pause
+    exit /b 1
+)
+
+echo Launching http://127.0.0.1:8000 in default browser...
+start "" "http://127.0.0.1:8000"
+echo GarudaSense is LIVE at http://127.0.0.1:8000
+endlocal

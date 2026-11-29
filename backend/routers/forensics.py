@@ -1,0 +1,106 @@
+import os
+from io import BytesIO
+from typing import Dict
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, Response
+
+from backend.routers.auth import get_current_user
+from backend.schemas import ErrorResponse
+from backend.security import enforce_upload_stream_size, seal_rate_limiter, validate_safe_id
+from backend.state import HAS_REPORTLAB, audit_logger, db, generate_bsa63_pdf, get_vault
+
+router = APIRouter(tags=["forensics"])
+
+
+@router.post(
+    "/api/v1/evidence/seal/{mission_id}/{evidence_id}",
+    responses={400: {"model": ErrorResponse}, 409: {"model": ErrorResponse}, 429: {"model": ErrorResponse}},
+    summary="Seal volatile RAM frame buffer into BSA-2023 Section 63(4) bundle & PDF",
+)
+def seal_evidence(request: Request, mission_id: str, evidence_id: str, notes: str = Form(""), user: Dict = Depends(get_current_user)):
+    seal_rate_limiter.check(request)
+    validate_safe_id(mission_id, "mission_id")
+    validate_safe_id(evidence_id, "evidence_id")
+    vault = get_vault()
+    try:
+        cert = vault.seal_incident(
+            evidence_id=evidence_id,
+            mission_id=mission_id,
+            officer_id=user.get("username", ""),
+            notes=notes,
+        )
+        db.save_sealed_record(cert)
+        if HAS_REPORTLAB:
+            pdf_path = os.path.join(vault.storage_dir, f"{evidence_id}_BSA63.pdf")
+            generate_bsa63_pdf(cert, pdf_path)
+            cert["pdf_download_url"] = f"/api/v1/evidence/{evidence_id}/download_pdf"
+        else:
+            cert["pdf_download_url"] = None
+        cert["clip_download_url"] = f"/api/v1/evidence/{evidence_id}/download_clip"
+        audit_logger.info(
+            "EVIDENCE_SEAL mission=%s evidence=%s frames=%s sha256=%s officer=%s",
+            mission_id,
+            evidence_id,
+            cert.get("total_frames_sealed"),
+            cert.get("raw_file_sha256"),
+            user.get("username", ""),
+        )
+        return cert
+    except FileExistsError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/api/v1/evidence/list")
+def list_sealed_evidence():
+    return get_vault().get_all_sealed_evidence()
+
+
+@router.get("/api/v1/evidence/{evidence_id}/download_pdf")
+@router.get("/api/v1/evidence/{evidence_id}/pdf")
+def download_evidence_pdf(evidence_id: str):
+    validate_safe_id(evidence_id, "evidence_id")
+    if not HAS_REPORTLAB:
+        raise HTTPException(status_code=501, detail="PDF generation requires ReportLab.")
+    record = get_vault().get_sealed_certificate(evidence_id)
+    if not record:
+        raise HTTPException(status_code=404, detail="Unknown evidence record.")
+    buffer = BytesIO()
+    generate_bsa63_pdf(record, buffer)
+    return Response(
+        content=buffer.getvalue(),
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="Integrity_Report_{record["evidence_id"]}.pdf"'},
+    )
+
+
+@router.post("/api/v1/evidence/verify")
+def verify_evidence(evidence_id: str = Form(...), file: UploadFile = File(...)):
+    validate_safe_id(evidence_id, "evidence_id")
+    enforce_upload_stream_size(file)
+    vault = get_vault()
+    if vault.get_sealed_certificate(evidence_id) is None:
+        raise HTTPException(status_code=404, detail="Unknown evidence record.")
+    filename = os.path.basename((file.filename or "candidate").replace(chr(92), "/"))
+    return vault.verify_stream(evidence_id, file.file, filename)
+
+
+@router.post("/api/v1/evidence/{evidence_id}/verify-original")
+def verify_original(evidence_id: str):
+    validate_safe_id(evidence_id, "evidence_id")
+    result = get_vault().verify_file_on_disk(evidence_id)
+    if result["status"] in {"UNKNOWN_EVIDENCE_ID", "FILE_NOT_FOUND_ON_DISK"}:
+        raise HTTPException(status_code=404, detail=result["message"])
+    return result
+
+
+@router.get("/api/v1/evidence/{evidence_id}/bundle")
+@router.get("/api/v1/evidence/{evidence_id}/download_clip")
+def download_evidence_bundle(evidence_id: str):
+    validate_safe_id(evidence_id, "evidence_id")
+    path = get_vault().get_bundle_path(evidence_id)
+    if not path or not os.path.isfile(path):
+        raise HTTPException(status_code=404, detail="Stored evidence file unavailable.")
+    return FileResponse(path, media_type="application/octet-stream", filename=os.path.basename(path))

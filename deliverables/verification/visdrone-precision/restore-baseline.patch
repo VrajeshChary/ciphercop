@@ -1,0 +1,88 @@
+--- a/backend/edge_pipeline.py
++++ b/backend/edge_pipeline.py
+@@ -6,7 +6,6 @@
+ import numpy as np
+ from dataclasses import dataclass
+ from pathlib import Path
+-from backend.aerial_support import AerialSupport
+ from typing import Tuple, Dict, List, Optional, Any, Union
+ 
+ @dataclass
+@@ -151,8 +150,6 @@
+         self.inference_size = inference_size
+         self.yolo_model = None
+         self.aerial_cpu_model = None
+-        self.aerial_specialist = None
+-        self.aerial_support = AerialSupport()
+         self.hog_detector = None
+         self.detector_backend = "none"
+         self.cap = None
+@@ -181,9 +178,6 @@
+                 compatible = hashlib.sha256(weights.read_bytes()).hexdigest() == manifest.read_text().strip()
+                 if compatible and "CPU" in ov.Core().available_devices:
+                     self.aerial_cpu_model = YOLO(str(optimized), task="detect")
+-                    specialist = optimized.parent / "visdrone11n_int8_openvino_model"
+-                    if (specialist / "visdrone11n.xml").is_file():
+-                        self.aerial_specialist = YOLO(str(specialist), task="detect")
+             except (ImportError, RuntimeError, OSError, ValueError) as exc:
+                 logging.getLogger(__name__).warning("Using PyTorch detector: %s", exc)
+ 
+@@ -215,7 +209,6 @@
+             self.video_source = source
+             self.pending_frame = first_frame
+             self.prev_gray = None
+-            self.aerial_support.reset()
+             self.frame_index = 0
+             self.total_frames = int(candidate.get(cv2.CAP_PROP_FRAME_COUNT))
+             self.fps = float(candidate.get(cv2.CAP_PROP_FPS))
+@@ -233,19 +226,7 @@
+             try:
+                 high_resolution = max(h, w) >= 960
+                 optimized = high_resolution and self.aerial_cpu_model is not None
+-                specialist_active = optimized and self.aerial_specialist is not None
+-                if specialist_active:
+-                    try:
+-                        size = self.aerial_support.input_size(frame)
+-                        result = self.aerial_specialist(frame, imgsz=size, classes=[0, 1, 3],
+-                                                        conf=.075, agnostic_nms=True, device="intel:cpu", verbose=False)
+-                        rows = self.aerial_support.select(result[0].boxes.data.cpu().numpy())
+-                    except Exception as exc:
+-                        logging.getLogger(__name__).warning("Disabling VisDrone detector: %s", exc)
+-                        self.aerial_specialist = None
+-                        self.aerial_support.reset()
+-                        specialist_active = False
+-                if optimized and not specialist_active:
++                if optimized:
+                     try:
+                         results = self.aerial_cpu_model(frame, imgsz=1536, classes=[0, 2],
+                                                         conf=0.12, device="intel:cpu", verbose=False)
+@@ -258,17 +239,13 @@
+                 if not optimized:
+                     size = self.inference_size or (960 if high_resolution else 480)
+                     results = self.yolo_model(frame, imgsz=size, classes=[0, 2], conf=0.25, verbose=False)
+-                if specialist_active:
+-                    self.detector_backend = "visdrone-yolo11n-openvino-int8-cpu"
+-                else:
+-                    self.detector_backend = "yolov8-openvino-int8-cpu" if optimized else "yolov8"
+-                    rows = results[0].boxes.data.cpu().numpy() if results else ()
+-                if len(rows):
+-                    for row in rows:
++                self.detector_backend = "yolov8-openvino-int8-cpu" if optimized else "yolov8"
++                if results and len(results) > 0 and results[0].boxes:
++                    for row in results[0].boxes.data.cpu().numpy():
+                         coords = row[:4]
+                         conf, cls_id = float(row[4]), int(row[5])
+                         # Apply the lower cutoff only to small person boxes in source pixels.
+-                        if optimized and not specialist_active and conf < 0.25 and (cls_id != 0 or coords[3] - coords[1] >= 40):
++                        if optimized and conf < 0.25 and (cls_id != 0 or coords[3] - coords[1] >= 40):
+                             continue
+                         x1, y1 = max(0, int(coords[0])), max(0, int(coords[1]))
+                         x2, y2 = min(w, int(coords[2])), min(h, int(coords[3]))
+@@ -349,7 +326,6 @@
+                     ok, frame = self.cap.read()
+                     self.prev_gray = None
+                     self.frame_index = 0
+-                    self.aerial_support.reset()
+                 if not ok or frame is None:
+                     raise RuntimeError("Video frame could not be decoded")
+             self.frame_index += 1
