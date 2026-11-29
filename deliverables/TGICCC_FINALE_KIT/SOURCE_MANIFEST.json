@@ -1,5 +1,5 @@
 {
-  "base_commit": "93d3544edff73b12e9571dd66a82cc29a8b5e8c5",
+  "base_commit": "121805a03c2aad6b915db03a6a9e8e8b5d79d2bc",
   "includes_local_workspace_changes": true,
   "sha256": {
     ".dockerignore": "6da256e402bd7ee3c07b6ad26899131290da7724297a286383bc7112d8804dd9",
@@ -61,6 +61,7 @@
     "deliverables/TGICCC_FINALE_KIT/docs/DESIGN_SYSTEM.md": "ded9d06e829b7edcd1444a9f6cdec7e47e99ac9a54b7f21227955825a2cea34e",
     "deliverables/TGICCC_FINALE_KIT/docs/JUDGE_QA_AND_STAGE_PITCH.md": "f09705ab43c0669f02afe88966ffb85a0d2ee2ebb634db1006323d831c8a6f0d",
     "deliverables/TGICCC_FINALE_KIT/docs/MODEL_CARD_AND_ABLATION.md": "a2134d423f420b05ec2d8c118750c93797188010f1ba76f7615ef30ecd64ded2",
+    "deliverables/TGICCC_FINALE_KIT/docs/openapi.json": "c1fd8514db2c36ebc5185d44818f27bd91f116ca5c5e70833d47b2a84586e56c",
     "deliverables/TGICCC_FINALE_KIT/docs/OPERATIONS_RUNBOOK.md": "633e8664a141b86fd8cadca238c8d565b6fc4e18bec3a05d0efa159c718b33b6",
     "deliverables/TGICCC_FINALE_KIT/docs/PRD_AND_ROADMAP.md": "bdcc00396b03fffc060414275147aa90c6f346234202b37a76e5552c496b8c4c",
     "deliverables/TGICCC_FINALE_KIT/docs/QA_TEST_REPORT.md": "c35d75cbaa9fbe7aff0584599052a099c50e2699f723e1b4b19cf12d824ffc14",
@@ -68,7 +69,7 @@
     "deliverables/TGICCC_FINALE_KIT/GarudaSense_CipherCop2026_Hacksmiths_United.pptx": "c2a79bddc4ffe9153b3f95c32c41c3fe4b0b62000eea4efe46376948183ccd78",
     "deliverables/TGICCC_FINALE_KIT/GarudaSense_Dataset_Links_and_Metadata.txt": "70b14006e4bf8f149555d49e8371ed07d76f7cb41c8674947a633c72a57983f1",
     "deliverables/TGICCC_FINALE_KIT/README_JUDGES.txt": "b48e604d34cc037e419d15fd1650985e6afede35c2ee70d3938ec3e2e8b406ac",
-    "deliverables/TGICCC_FINALE_KIT/screenshots/01_tgiccc_console_live.png": "dc66fa8f81442385cd9cfe7ebde84ba8369cf5b929272166e179bace3dd8c669",
+    "deliverables/TGICCC_FINALE_KIT/screenshots/01_tgiccc_console_live.png": "81f3497045f1098dc337894c14f08e1ee9f4a886a356387ee46622b790dd7705",
     "deliverables/verification/candidate-mismatch.png": "89d3862a6b2342d2d1c51cb808be80b35f93f3b6179a1a144253ab9ca810fdca",
     "deliverables/verification/surveillance_sample_1.png": "bf4ece01fc444467fc225de3bb0b452e9fec9a24e872c045866006c51fdcb905",
     "deliverables/verification/surveillance_sample_2.png": "b9e7f03968377a46e21dca4e773b8e1805942e06b3a12dcafcb9262dbbde3e95",
@@ -555,7 +556,7 @@
     "tests/test_aerial_cpu.py": "e850d88e5ab81574fe8a97a4cce862efe86a951d1dde635f25f2dbd46595a5f4",
     "tests/test_aerial_support.py": "446bd954b186e308110cca084602a01586442e6b7aaa208b1e404f09c0269132",
     "tests/test_evidence_upload.py": "fc10541525d9f4781d5e87838aed5899ee083ee6b884180a337d25c53a25c56a",
-    "tests/test_garudasense.py": "df894ccc69d74fd4109868781320e490ce475d6a141fb6ceeb829a3110f240c1",
+    "tests/test_garudasense.py": "d6cd9a7e4bb52a83619bc80e5be004c82d7f1c470559944f36fc8247585931ea",
     "tests/test_motion_supported_people.py": "f620519038eb3c1bf0657de6bfefe527e8fbe07725a24a9022786f5af25c15ab",
     "tests/test_visdrone_scoring.py": "6823dcf0ad9434a14ad9ef6a59c39e0ae31a64e7579e0446fac98588b61c05c6",
     "tests/verify_full_stack.py": "9e93bf36fe97de27daf2a7a9073cc013a68f58a759bd740a167478f89dc04973",

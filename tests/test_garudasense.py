@@ -1012,12 +1012,9 @@ def test_healthz_and_system_metrics_observability():
     login_resp = client.post("/api/v1/auth/login", json={"username": "operator", "password": "operator123"})
     assert login_resp.status_code == 200
     assert login_resp.json().get("access_token")
-    log_path = os.path.join(
-        os.path.dirname(os.path.dirname(__file__)),
-        "backend",
-        "logs",
-        "garudasense.log",
-    )
+    from backend.state import LOGS_DIR
+
+    log_path = os.path.join(LOGS_DIR, "garudasense.log")
     assert os.path.exists(log_path)
     assert os.path.getsize(log_path) > 0
 
