@@ -29,7 +29,7 @@ interface Props {
 const VISION_MODE_LABELS: Record<'rgb' | 'low_light_clahe' | 'thermal_lut', string> = {
   rgb: 'Vision: RGB',
   low_light_clahe: 'Vision: CLAHE',
-  thermal_lut: 'Vision: Thermal',
+  thermal_lut: 'Vision: Thermal LUT',
 };
 
 export const LiveAerialFeed: React.FC<Props> = ({
@@ -270,20 +270,10 @@ export const LiveAerialFeed: React.FC<Props> = ({
                 <ShieldAlert className="w-3.5 h-3.5 text-amber-600 shrink-0" />
               )}
               <span className="font-semibold text-slate-900">
-                {isPassed
-                  ? `Face Quality Gate Passed (Gimbal Pitch ${telemetry?.pitch_deg != null ? Math.abs(telemetry.pitch_deg).toFixed(1) : '35.0'}° <= 45°)`
-                  : (qualityGate?.status_pill ?? `Face Quality Gate Suppressed FRT: ${qualityGate?.reason ?? 'Steep Pitch (> 45°)'}`)
-                }
+                {isPassed ? 'Crop quality check passed' : `Crop quality: ${qualityGate?.reason ?? 'Awaiting frame data'}`}
               </span>
               <span className="text-[11px] text-slate-500 font-mono tabular-nums">
-                Pitch:{' '}
-                <span className="inline-block min-w-[44px] text-right font-mono tabular-nums">
-                  {telemetry?.pitch_deg?.toFixed(1) ?? '—'}°
-                </span>{' '}
-                · Crop px:{' '}
-                <span className="inline-block min-w-[28px] text-right font-mono tabular-nums">
-                  {qualityGate?.crop_dimensions ? Math.min(qualityGate.crop_dimensions[0], qualityGate.crop_dimensions[1]) : '—'}
-                </span>
+                Pitch: {telemetry?.pitch_deg?.toFixed(1) ?? '—'}° · Crop px: {qualityGate?.crop_dimensions ? Math.min(qualityGate.crop_dimensions[0], qualityGate.crop_dimensions[1]) : '—'}
               </span>
             </div>
             <div className="flex items-center gap-2 shrink-0">
@@ -297,7 +287,7 @@ export const LiveAerialFeed: React.FC<Props> = ({
                 ) : (
                   <ShieldAlert className="w-3 h-3 text-amber-700 shrink-0" />
                 )}
-                <span>{isPassed ? 'Face Quality Gate Passed -> HSV Torso Re-ID' : 'FRT Suppressed -> HSV Torso Re-ID'}</span>
+                <span>{isPassed ? 'Crop eligible' : 'Crop unavailable or below threshold'}</span>
               </span>
               <span className={`flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold border whitespace-nowrap ${
                 isCrush
@@ -320,11 +310,8 @@ export const LiveAerialFeed: React.FC<Props> = ({
           </div>
 
           <p className="text-[11px] text-slate-600 leading-relaxed">
-            {isPassed
-              ? 'Camera angle and resolution pass Face Quality Gate criteria (>=40px crop, Laplacian >=65, pitch <=45°). Active matching runs deterministic 16x8 upper/lower HSV torso histograms + L2 cosine & Bhattacharyya similarity.'
-              : 'High downward oblique angle, blur, or low resolution prevents reliable facial geometry. FRT suppressed; system uses deterministic 16x8 HSV torso Re-ID and color profiling to prevent false matches.'
-            } · Detector: {crowd?.detector_backend ?? '—'} (
-            <span className="inline-block min-w-[40px] font-mono tabular-nums">
+            The crop check uses size, sharpness and camera pitch. Watchlist comparison uses clothing color. · Detector: {crowd?.detector_backend ?? '—'} (
+            <span className="font-mono tabular-nums">
               #{crowd?.source_frame ?? '—'}
             </span>
             )
@@ -376,18 +363,14 @@ export const LiveAerialFeed: React.FC<Props> = ({
           <div>
             <span className="text-[11px] text-slate-500">Crowd Density</span>
             <div className="font-semibold text-slate-900 text-sm font-mono tabular-nums">
-              <span className="inline-block min-w-[44px] font-mono tabular-nums">
-                {crowd?.density_ppm2?.toFixed(2) ?? '—'}
-              </span>{' '}
+              <span>{crowd?.density_ppm2?.toFixed(2) ?? '—'}</span>{' '}
               <span className="text-xs font-normal font-sans text-slate-500">p/m²</span>
             </div>
           </div>
           <div>
             <span className="text-[11px] text-slate-500">Angular Spread</span>
             <div className="font-semibold text-slate-900 text-sm font-mono tabular-nums">
-              <span className="inline-block min-w-[48px] font-mono tabular-nums">
-                {crowd?.flow_angular_turbulence?.toFixed(3) ?? '—'}
-              </span>{' '}
+              <span>{crowd?.flow_angular_turbulence?.toFixed(3) ?? '—'}</span>{' '}
               <span className="text-xs font-normal font-sans text-slate-500">rad</span>
             </div>
           </div>

@@ -1,5 +1,7 @@
 # GarudaSense — Product Requirements Document (PRD) & Field Adoption Roadmap
 
+This planning document includes proposed capabilities and legacy feature names. Use [the current demo playbook](JUDGE_QA_AND_STAGE_PITCH.md) for the release behavior and field-test boundaries.
+
 **Program:** CipherCop 2026 · Track 1: AI for Smart Public Safety  
 **Target Stakeholders:** Telangana Integrated Command & Control Centre (TGICCC), Hyderabad City Police, TG-QUEST, State FSL  
 **Team:** Hacksmiths United (M Vrajesh Chary, M Nithesh, Niteesh Reddy Garlapati, Sardar Jugraj Singh)

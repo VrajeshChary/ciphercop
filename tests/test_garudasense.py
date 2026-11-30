@@ -515,6 +515,39 @@ def test_cap_v12_dispatch_and_unconfirmed_guard():
     assert "TGICCC-GARUDASENSE-DFR" in xml_res.text
 
 
+def test_default_trails_follow_boxes_when_detection_order_changes(tmp_path):
+    video_path = str(tmp_path / "tracking.avi")
+    writer = cv2.VideoWriter(video_path, cv2.VideoWriter_fourcc(*"MJPG"), 10, (200, 200))
+    for _ in range(3):
+        writer.write(np.zeros((200, 200, 3), dtype=np.uint8))
+    writer.release()
+    pipeline = RealVideoCVPipeline(video_path, weights_path=str(tmp_path / "absent.pt"))
+    boxes_by_frame = iter([
+        [(10, 20, 30, 60), (150, 20, 170, 60)],
+        [(151, 20, 171, 60), (11, 20, 31, 60)],
+        [(12, 20, 32, 60)],
+    ])
+
+    def detections(frame, **options):
+        return [
+            {"cls_id": 0, "conf": .9, "bbox": (x1, y1, x2, y2),
+             "w": x2 - x1, "h": y2 - y1, "laplacian_var": None,
+             "crop": frame[y1:y2, x1:x2]}
+            for x1, y1, x2, y2 in next(boxes_by_frame)
+        ]
+
+    pipeline.detect_pedestrians = detections
+    try:
+        pipeline.process_next_frame({}, {})
+        pipeline.process_next_frame({}, {})
+        assert [point[0] for point, _ in pipeline._trails["TRK-001"]] == [20, 21]
+        assert [point[0] for point, _ in pipeline._trails["TRK-002"]] == [160, 161]
+        pipeline.process_next_frame({}, {})
+        assert set(pipeline._trails) == {"TRK-001"}
+    finally:
+        pipeline.close()
+
+
 def test_geofence_breach_dwell_and_trajectory_trails(tmp_path):
     import time
     video_path = str(tmp_path / "geofence_test.avi")

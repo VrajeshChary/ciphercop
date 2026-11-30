@@ -511,7 +511,7 @@ export const ForensicsDrawer: React.FC<Props> = ({
                               className="flex items-center gap-1 px-2.5 py-1 rounded-[var(--radius-pill)] bg-[var(--color-accent)] hover:brightness-105 text-[var(--color-accent-ink)] text-[11px] font-medium transition-colors disabled:opacity-50"
                             >
                               {dispatchingId === alert.alert_id ? <Loader2 className="w-3 h-3 animate-spin" /> : <FileCheck className="w-3 h-3" />}
-                              <span>{dispatchingId === alert.alert_id ? 'Dispatching...' : 'Dispatch to Dial 112 (CAP v1.2)'}</span>
+                              <span>{dispatchingId === alert.alert_id ? 'Preparing CAP...' : 'Generate CAP v1.2'}</span>
                             </button>
                             {capDispatches[alert.alert_id] && (
                               <a
@@ -793,7 +793,7 @@ export const ForensicsDrawer: React.FC<Props> = ({
                     <UserPlus className="w-4 h-4" />
                   </div>
                   <div className="font-medium text-[var(--color-ink)]">
-                    No lookout targets registered — HSV torso Re-ID matcher standing by
+                    No clothing references registered
                   </div>
                   <div className="text-[11px] text-[var(--color-muted)]">
                     Next step: Click &quot;Register lookout target&quot; to upload a reference crop or clothing color profile for UAV-01 → UAV-02 tracking.
@@ -807,7 +807,9 @@ export const ForensicsDrawer: React.FC<Props> = ({
                       {tgt.thumbnail_b64 ? (
                         <img src={tgt.thumbnail_b64} alt={tgt.target_name} className="w-full h-full object-cover" />
                       ) : (
-                        <span className="font-mono tabular-nums font-medium text-[var(--color-cool)] text-xs">{tgt.target_id}</span>
+                        <span className="font-mono tabular-nums font-semibold text-[var(--color-cool)] text-[10px] px-1 text-center truncate">
+                          {tgt.target_id.startsWith('HANDOVER-') ? 'UAV-02' : tgt.target_id}
+                        </span>
                       )}
                     </div>
                     <div className="flex-1 min-w-0">

@@ -1,0 +1,44 @@
+{
+  "connect": {
+    "status": 200,
+    "result": {
+      "status": "live_active",
+      "active_video": "rtsp://127.0.0.1:61101/drone",
+      "fps": 23.98
+    }
+  },
+  "first_stream": {
+    "delivered_fps": 8.19,
+    "frames": 60,
+    "first": 1,
+    "last": 60,
+    "median_people": 96.0
+  },
+  "after_disconnect": {
+    "received_buffered_frames": 8,
+    "then": "ConnectionClosedError"
+  },
+  "gateway_health_after_disconnect": "ok",
+  "explicit_reselect": {
+    "status": 200,
+    "result": {
+      "status": "live_active",
+      "active_video": "rtsp://127.0.0.1:61101/drone",
+      "fps": 23.98
+    }
+  },
+  "recovered_stream": {
+    "delivered_fps": 8.56,
+    "frames": 24,
+    "first": 1,
+    "last": 24,
+    "median_people": 95.5
+  },
+  "switch_to_file": {
+    "delivered_fps": 7.71,
+    "frames": 24,
+    "first": 1,
+    "last": 24,
+    "median_people": 87.5
+  }
+}

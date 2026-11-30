@@ -1,15 +1,30 @@
 GarudaSense — Dataset Links & Metadata (CipherCop 2026 Track 1)
 ==================================================================
 
-1. Bundled Offline Demo & Validation Media (backend/media/):
-   - surveillance_sample_1.mp4                 (6,031,199 B)  — Urban surveillance sample 1
-   - surveillance_sample_2.mp4                 (6,406,124 B)  — Urban surveillance sample 2
-   - VisDrone-val-uav0000086_00000_v.avi       (72,577,774 B) — VisDrone2019-MOT-val Basketball Court
-   - VisDrone-val-uav0000339_00001_v.avi       (52,979,070 B) — VisDrone2019-MOT-val Urban Crossing
+1. Bundled offline replay files (backend/media/)
+   - surveillance_sample_1.mp4             Sample 1, 768 x 432, 647 frames
+   - surveillance_sample_2.mp4             Sample 2, 768 x 432, 732 frames
+   - VisDrone-val-uav0000086_00000_v.avi   Basketball court, 1344 x 756, 464 frames
+   - VisDrone-val-uav0000339_00001_v.avi   Original road, 1904 x 1071, 275 frames
+   All four bundled videos replay at a source rate of 12 FPS.
 
-2. Upstream VisDrone2019-MOT-val Source (for reproducing 4-scene benchmark):
-   - Pinned Mirror: https://huggingface.co/datasets/huseyincavus/visdrone2019-mot/tree/46a3dc80661a98deb796d886fef52042190ffbf1/VisDrone2019-MOT-val/VisDrone2019-MOT-val
-   - Release evaluation: uav0000086_00000_v, uav0000339_00001_v, uav0000137_00458_v, uav0000305_00000_v, uav0000117_02622_v (reserved night crossing)
+2. Labeled evaluation and model provenance
+   - The 11-scene evaluation, sequence IDs and reproduction instructions are in
+     deliverables/verification/visdrone-fast-4k/README.md inside the source ZIP.
+   - Pinned VisDrone validation mirror: https://huggingface.co/datasets/huseyincavus/visdrone2019-mot/tree/46a3dc80661a98deb796d886fef52042190ffbf1/VisDrone2019-MOT-val/VisDrone2019-MOT-val
+   - The shipped aerial model is an INT8 export of upstream EdgeFirst VisDrone
+     YOLOv8s. See models/edgefirst_yolov8s_int8/README.md for the pinned source,
+     license and calibration frames. Other model variants have their own cards
+     under models/. The full upstream training corpus is external.
 
-3. Packaged Dataset Archive:
-   - deliverables/GarudaSense_Dataset_HacksmithsUnited.zip (27,584,609 B)
+3. Optional moving-drone rehearsal footage
+   - full-moving-park-flight.mp4           Pexels park flight, 1080p, 1,353 frames
+   - urban-bus-flight.mp4                  Pexels street flight, 720p, 799 frames
+   These are separate prerecorded files. See
+   deliverables/verification/field-flight/README.md for original sources and
+   upload-metrics.json in the same folder for file hashes and replay results.
+
+4. Optional dataset ZIP
+   - GarudaSense_Dataset_HacksmithsUnited.zip contains supplemental demo and
+     evidence fixtures. Final-round instructions request the revised PPT and
+     source code in the team's shared folder.

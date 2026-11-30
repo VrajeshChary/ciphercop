@@ -222,7 +222,7 @@ def build_deck() -> None:
         2.36,
         11.6,
         1.05,
-        "Turn any police drone feed into crowd-crush alerts, privacy-masked situational maps, and tamper-evident court bundles — 100% offline on a patrol laptop CPU.",
+        "A local CPU console for compatible drone video, telemetry-based maps and evidence integrity checks.",
         size=21,
         bold=False,
         color=COBALT_DARK,
@@ -240,10 +240,10 @@ def build_deck() -> None:
     )
 
     kpis = [
-        ("41.10 FPS", "CPU Processing Speed", "24.33 ms/frame · OpenVINO INT8", COBALT, COBALT_SOFT),
-        ("-99.1% BW", "4G Telemetry Survival", "9.1–12.9 kB/s live replay stream", EMERALD, EMERALD_SOFT),
-        ("BSA-2023", "Sec 63(4) Forensic Vault", "Atomic SHA-256 + Merkle + AAR PDF", AMBER, AMBER_SOFT),
-        ("0 Cloud", "100% Airplane-Mode Safe", "Local MapLibre GIS · Zero CDNs", CRIMSON, CRIMSON_SOFT),
+        ("9.04 FPS", "1080p Park Replay", "Full 1,353-frame WebSocket run", COBALT, COBALT_SOFT),
+        ("1.18 kB", "Telemetry-Only Packet", "Mean per message · park replay", EMERALD, EMERALD_SOFT),
+        ("BSA-2023", "Sec 63(4) Forensic Vault", "SHA-256 bundle + unsigned PDF", AMBER, AMBER_SOFT),
+        ("0 Cloud", "Rehearsed Offline Replay", "Local MapLibre GIS · Zero CDNs", CRIMSON, CRIMSON_SOFT),
     ]
     for i, (val, title, sub, col, soft) in enumerate(kpis):
         _add_kpi_card(s1, 0.55 + i * 3.12, 4.45, 2.92, 1.62, val, title, sub, col, soft)
@@ -252,11 +252,11 @@ def build_deck() -> None:
 
     # ── SLIDE 2: Problem Statement ──────────────────────────────────────────
     s2 = prs.slides.add_slide(blank)
-    _add_header(s2, "01 · Operational Problem", "Why Police Drone Feeds Fail in Live Bandobast Operations", 2)
+    _add_header(s2, "01 · Operational Problem", "Three Challenges in Aerial Operations", 2)
     problems = [
-        ("01", "Blind Biometric Guesses", "63% – 91%", "of VisDrone person crops fail <40px or gimbal pitch limits — running face matching creates false positives.", CRIMSON, CRIMSON_SOFT),
-        ("02", "Collapsed 4G Downlinks", "1.3 MB/s", "raw video stalls over crowded festival cell towers, blinding control rooms right before crowd surges.", AMBER, AMBER_SOFT),
-        ("03", "Unverified Court Clips", "Zero Chain", "ad-hoc screen captures lack BSA-2023 Sec 63(4) SHA-256 tamper proof and expose civilian bystander PII.", COBALT, COBALT_SOFT),
+        ("01", "Small Aerial Crops", "40 × 40 px", "Minimum person-crop size in our quality check. Aerial view and blur limit what the image can support.", CRIMSON, CRIMSON_SOFT),
+        ("02", "Constrained Links", "Video Load", "Sending images consumes more data than telemetry. Operators can pause image delivery during congestion.", AMBER, AMBER_SOFT),
+        ("03", "Evidence Integrity", "SHA-256", "A sealed file digest lets an operator compare later copies against the bytes originally sealed.", COBALT, COBALT_SOFT),
     ]
     for i, (num, heading, big_stat, desc, col, soft) in enumerate(problems):
         left = 0.55 + i * 4.18
@@ -271,7 +271,7 @@ def build_deck() -> None:
 
     # ── SLIDE 3: Why Now — The Aerial Biometric Trap ────────────────────────
     s3 = prs.slides.add_slide(blank)
-    _add_header(s3, "02 · Why Existing AI Breaks", "Aerial Faces Are Too Small and Steep — Stop Guessing Identities", 3)
+    _add_header(s3, "02 · Why Existing AI Breaks", "What an Aerial Person Crop Can Support", 3)
     _add_rect(s3, 0.55, 1.58, 7.45, 4.95, fill_color=CARD, border_color=BORDER)
     s3.shapes.add_picture(str(CHARTS / "chart_quality_gate.png"), Inches(0.62), Inches(2.05), width=Inches(7.30))
 
@@ -279,21 +279,21 @@ def build_deck() -> None:
     _add_rect(s3, 8.22, 1.58, 4.55, 0.10, fill_color=COBALT, border_color=None, radius=False)
     _add_text(s3, 8.46, 1.85, 4.1, 0.44, "3-Point Quality Gate", size=22, bold=True, color=COBALT)
     _add_bullets(s3, 8.42, 2.48, 4.18, 3.9, [
-        ("Reject Bad Biometrics", "Suppresses FRT whenever crop < 40×40 px, Laplacian blur < 65, or pitch > 45°."),
-        ("Honest Fallback", "Switches cleanly to Person Detection + 16×8 HSV Torso Re-ID without fabricated names."),
-        ("Privacy by Default", "Gaussian-blurs non-target bystanders directly in RAM before streaming or saving."),
+        ("Check Image Quality", "Flags small crops, blur and steep gimbal pitch. Face identification is outside this build."),
+        ("Appearance Review", "Detects people and compares clothing colors when a watchlist entry is present."),
+        ("Privacy by Default", "Blurs detected bystanders before displaying and sealing processed frames."),
     ], size=15, accent=COBALT, space_after=16)
 
     # ── SLIDE 4: Solution — Live 3-Zone TGICCC Console ──────────────────────
     s4 = prs.slides.add_slide(blank)
-    _add_header(s4, "03 · Our Solution", "One Offline Console From Drone Feed to Verified Dispatch", 4)
+    _add_header(s4, "03 · Our Solution", "A Local Console for Video, Maps and Evidence", 4)
     _add_rect(s4, 0.53, 1.52, 8.34, 4.78, fill_color=CARD, border_color=BORDER, radius=False, line_pt=1.5)
     s4.shapes.add_picture(str(SCREENSHOT), Inches(0.58), Inches(1.57), width=Inches(8.24))
 
     callouts = [
-        ("1 · Live Aerial Feed & Physics", "Overlay crowd turbulence grid, switch RGB / CLAHE / Thermal, and blur bystanders automatically.", COBALT),
-        ("2 · Offline MapLibre GIS Radar", "Project live camera FOV polygons and nearest Dial-112 FRV/Blue Colt routes with zero map tiles.", EMERALD),
-        ("3 · HITL & BSA-63 Forensic Vault", "Require officer confirmation before CAP v1.2 dispatch and seal RAM bundles with SHA-256 proof.", AMBER),
+        ("1 · Live Aerial Feed & Physics", "Show image motion, adjust contrast, apply false color and blur detected bystanders.", COBALT),
+        ("2 · Offline MapLibre GIS Radar", "Project a field of view from supplied pose. Display example responder routes on an offline map.", EMERALD),
+        ("3 · HITL & BSA-63 Forensic Vault", "Require officer confirmation before local CAP export. Seal processed frames with SHA-256.", AMBER),
     ]
     for i, (title, body, col) in enumerate(callouts):
         top = 1.52 + i * 1.68
@@ -304,7 +304,7 @@ def build_deck() -> None:
 
     # ── SLIDE 5: How It Works (Architecture Diagram) ────────────────────────
     s5 = prs.slides.add_slide(blank)
-    _add_header(s5, "04 · System Architecture", "Four-Tier Open Architecture — Zero Cloud, Zero Vendor Lock-In", 5)
+    _add_header(s5, "04 · System Architecture", "How Video, Telemetry and Evidence Move Through the Console", 5)
     s5.shapes.add_picture(str(CHARTS / "diagram_architecture.png"), Inches(0.55), Inches(1.45), width=Inches(12.22))
     _add_rect(s5, 0.55, 6.18, 12.22, 0.56, fill_color=COBALT_SOFT, border_color=COBALT)
     _add_text(
@@ -313,7 +313,7 @@ def build_deck() -> None:
         6.28,
         11.9,
         0.36,
-        "Built on Open Standards:  RTSP / ONVIF Ingestion  ·  RFC 7946 GeoJSON  ·  OASIS CAP v1.2 XML  ·  SQLite WAL  ·  BSA-2023 Section 63(4)",
+        "RTSP video  •  Separate pose API  •  GeoJSON  •  Local CAP v1.2 export  •  SQLite WAL",
         size=13,
         bold=True,
         color=COBALT_DARK,
@@ -322,12 +322,12 @@ def build_deck() -> None:
 
     # ── SLIDE 6: Tactical Safety & Resilience ───────────────────────────────
     s6 = prs.slides.add_slide(blank)
-    _add_header(s6, "05 · Tactical Safeguards", "Four Operational Guardrails Protecting Citizens and Officers", 6)
+    _add_header(s6, "05 · Tactical Safeguards", "Four Safeguards in the Local Prototype", 6)
     pillars = [
-        ("Crowd-Crush Countdown", "3RD-FRAME OPTICAL FLOW", "Computes directional angular turbulence and linear d(density)/dt over 30 frames to flag crush risk early.", COBALT, COBALT_SOFT),
-        ("Cross-Drone Handover", "25-MIN BATTERY SWAPS", "Transfers a tracked person's 16×8 HSV appearance signature from UAV-01 to UAV-02 in a single click.", EMERALD, EMERALD_SOFT),
-        ("GPS Spoofing Hold", "> 45 M/S ANOMALY GUARD", "Detects physically impossible drone telemetry jumps and freezes map coordinates cleanly under GPS_ANOMALY_HOLD.", AMBER, AMBER_SOFT),
-        ("Zero Auto Dispatch", "STRICT HTTP 409 HITL GATE", "Enforces PENDING -> OFFICER_CONFIRMED -> DISPATCHED_DIAL112 state transitions in SQLite with full audit logs.", CRIMSON, CRIMSON_SOFT),
+        ("Crowd Motion", "OPTICAL FLOW", "Summarizes image movement. A calibrated ground area is required for physical density.", COBALT, COBALT_SOFT),
+        ("Appearance Handover", "LOCAL WORKFLOW", "Transfers a clothing-color profile between logical drone sectors in the demo.", EMERALD, EMERALD_SOFT),
+        ("GPS Spoofing Hold", "> 45 M/S ANOMALY GUARD", "Holds the last valid pose when an implausible GPS jump is reported.", AMBER, AMBER_SOFT),
+        ("Zero Auto Dispatch", "STRICT HTTP 409 HITL GATE", "Blocks local dispatch export until an operator confirms. Records the decision in SQLite.", CRIMSON, CRIMSON_SOFT),
     ]
     for i, (title, tag, desc, col, soft) in enumerate(pillars):
         col_idx = i % 2
@@ -344,31 +344,31 @@ def build_deck() -> None:
 
     # ── SLIDE 7: 99% 4G Survival & BSA-2023 Vault ───────────────────────────
     s7 = prs.slides.add_slide(blank)
-    _add_header(s7, "06 · Bandwidth & Forensics", "99% 4G Bandwidth Rescue + Tamper-Evident Court Bundles", 7)
+    _add_header(s7, "06 · Bandwidth & Forensics", "Telemetry-Only Mode and Evidence Verification", 7)
     _add_rect(s7, 0.55, 1.55, 6.65, 5.00, fill_color=CARD, border_color=BORDER)
     s7.shapes.add_picture(str(CHARTS / "chart_bandwidth_savings.png"), Inches(0.62), Inches(1.98), width=Inches(6.50))
 
     _add_rect(s7, 7.42, 1.55, 5.35, 5.00, fill_color=CARD, border_color=BORDER)
     _add_rect(s7, 7.42, 1.55, 5.35, 0.10, fill_color=AMBER, border_color=None, radius=False)
-    _add_text(s7, 7.66, 1.82, 4.90, 0.44, "BSA-2023 Sec 63(4) & DPDP Flow", size=20, bold=True, color=INK)
+    _add_text(s7, 7.66, 1.82, 4.90, 0.44, "Local Evidence Workflow", size=20, bold=True, color=INK)
     _add_bullets(s7, 7.62, 2.42, 4.95, 3.95, [
-        ("1 · 450-Frame RAM Ring Buffer", "Holds volatile incident frames in memory; unsealed PII wipes in one click."),
-        ("2 · Atomic fsync Sealing", "Writes bundle to temp -> fsync -> replace with SHA-256 digest & Merkle root."),
-        ("3 · Court PDF + Mission AAR", "Exports integrity report PDF and chronological HITL audit log."),
+        ("1 · 450-Frame RAM Ring Buffer", "Holds recent processed frames. Operators can purge unsealed data."),
+        ("2 · Atomic fsync Sealing", "Writes the bundle and records its SHA-256 digest and frame digest."),
+        ("3 · Unsigned PDF + Mission AAR", "Exports integrity report PDF and chronological HITL audit log."),
         ("4 · Multipart Tamper Audit", "Re-hashes uploaded binary candidate byte-for-byte to expose 1-byte edits."),
     ], size=14, accent=AMBER, space_after=14)
 
     # ── SLIDE 8: Measured CPU Latency Budget & Traction ─────────────────────
     s8 = prs.slides.add_slide(blank)
-    _add_header(s8, "07 · Measured Engineering Proof", "41.10 FPS CPU Profiled on 150 Real Aerial Frames", 8)
+    _add_header(s8, "07 · Measured Engineering Proof", "Delivered Video FPS on Real Moving Drone Footage", 8)
     _add_rect(s8, 0.55, 1.55, 7.70, 4.96, fill_color=CARD, border_color=BORDER)
     s8.shapes.add_picture(str(CHARTS / "chart_latency_budget.png"), Inches(0.62), Inches(1.82), width=Inches(7.56))
 
     stats = [
-        ("72 / 72", "Pytest Suite Passed", "CV, Quality Gate, SQLite WAL & AppSec", COBALT),
+        ("76 / 76", "Pytest Suite Passed", "CV, Quality Gate, SQLite WAL & AppSec", COBALT),
         ("10 / 10", "Full-Stack API Audit", "Auth, Seal, PDF & Tamper Rejection", EMERALD),
-        ("4 / 4", "WebSocket Replays", "MP4 + VisDrone AVI w/ Low-BW Toggle", AMBER),
-        ("0 Errors", "Browser & Pre-Flight", "720p & 1080p Chromium + 6/6 Offline", SKY),
+        ("2 / 2", "Moving Drone Replays", "Full park and street clips looped", AMBER),
+        ("6 / 6", "Browser & Preflight", "720p & 1080p Chromium + 6/6 Offline", SKY),
     ]
     for i, (num, title, sub, col) in enumerate(stats):
         top = 1.55 + i * 1.28
@@ -396,16 +396,16 @@ def build_deck() -> None:
 
     # ── SLIDE 10: Honest Competitive Edge ───────────────────────────────────
     s10 = prs.slides.add_slide(blank)
-    _add_header(s10, "09 · Competitive Edge", "Why GarudaSense Fits Indian Policing Better Than Generic Tools", 10)
+    _add_header(s10, "09 · Competitive Edge", "What the Local Prototype Supports", 10)
 
     rows = [
-        ("Capability", "Generic Drone VMS", "Cloud FRT Vendors", "GarudaSense (Ours)"),
-        ("100% Offline Patrol Laptop CPU", "Limited (Video Only)", "No (Cloud GPU Required)", "Yes (41.1 FPS OpenVINO INT8)"),
-        ("Aerial Biometric Quality Gate", "None", "Guesses on Tiny Crops", "Yes (Blocks 63%–91% Bad Crops)"),
-        ("Congested 4G Telemetry Mode", "Streams Break / Buffer", "High Upload Required", "Yes (9.1–12.9 kB/s Survival)"),
-        ("Dial-112 OASIS CAP v1.2 + HITL", "Manual Screen Alerts", "Not TGERSS Native", "Yes (Strict HTTP 409 Gate)"),
-        ("BSA-2023 Sec 63(4) & DPDP Purge", "Raw MP4 Recording", "Retains Cloud Biometrics", "Yes (Atomic SHA-256 + RAM Blur)"),
-        ("Zero Vendor SDK Lock-In", "Hardware Proprietary", "Per-Seat API Lock-In", "Yes (Open RTSP / ONVIF / MIT)"),
+        ("Capability", "Input", "Validation", "GarudaSense"),
+        ("Offline CPU video", "Recorded aerial footage", "Full file replay", "9.04 delivered FPS on park clip"),
+        ("Person crop quality", "Crop, blur and pitch", "Gate and suppression tests", "Clothing comparison available"),
+        ("Telemetry-only mode", "Local WebSocket", "Measured message bytes", "Image payload pauses"),
+        ("Officer review", "Local CAP payload", "Confirmation gate tested", "Agency integration pending"),
+        ("Evidence integrity", "Sealed bundle", "Same-length byte edit", "SHA-256 verification"),
+        ("Live camera input", "RTSP or RTSPS", "Local disconnect drill", "Recovered in 3.17 seconds"),
     ]
     tbl_shape = s10.shapes.add_table(len(rows), 4, Inches(0.55), Inches(1.52), Inches(12.22), Inches(5.05))
     tbl = tbl_shape.table
@@ -503,7 +503,7 @@ def build_deck() -> None:
         5.76,
         11.6,
         0.42,
-        "Verified Clean Repo:  72/72 Pytest  ·  10/10 Full-Stack Audit  ·  4/4 Video Replays  ·  6/6 Offline Pre-Flight  ·  0 Browser Errors",
+        "76 tests passed   •   10/10 API checks   •   6/6 startup checks   •   Local RTSP recovery tested",
         size=13,
         color=EMERALD,
         bold=True,

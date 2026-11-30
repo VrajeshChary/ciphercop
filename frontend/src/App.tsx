@@ -601,6 +601,7 @@ export const App: React.FC = () => {
         activeTab={activeTab}
         onSelectTab={setActiveTab}
         pendingAlertsCount={pendingAlertsCount}
+        activeVideo={currentFrame?.source_video}
         onSourceChanged={handleSourceChanged}
         onResetDemo={handleResetDemo}
         onNotify={addToast}

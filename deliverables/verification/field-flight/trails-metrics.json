@@ -1,0 +1,13 @@
+{
+  "before": {
+    "frames": 255,
+    "max_adjacent_trail_px": 815.88,
+    "p99_trail_step_px": 742.22
+  },
+  "after": {
+    "frames": 255,
+    "max_adjacent_trail_px": 8.94,
+    "p99_trail_step_px": 2.24
+  },
+  "detected_box_counts_unchanged": true
+}

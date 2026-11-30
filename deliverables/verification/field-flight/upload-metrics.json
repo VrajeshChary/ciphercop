@@ -1,0 +1,40 @@
+[
+  {
+    "file": "full-moving-park-flight.mp4",
+    "sha256": "8bf26a27dc3a699b0cb9bb8cbfa189f00bc2e31b4a42f8dec07d8d949f90f19c",
+    "source_width": 1920,
+    "source_height": 1080,
+    "source_fps": 29.97002997002997,
+    "frames": 1353,
+    "loop": true,
+    "delivered_fps": 9.04,
+    "stream_seconds": 149.59,
+    "max_gap_s": 0.454,
+    "p95_gap_s": 0.238,
+    "median_people": 11,
+    "frames_with_people": 1353,
+    "normal_mean_message_kb": 75.76,
+    "telemetry_mean_message_kb": 1.18,
+    "one_byte_check": true,
+    "bundle_bytes": 24486041
+  },
+  {
+    "file": "urban-bus-flight.mp4",
+    "sha256": "a910e02f342c468c88205ef8c13be0d02512904533c39a18a709a041c5a94484",
+    "source_width": 1280,
+    "source_height": 720,
+    "source_fps": 29.97002997002997,
+    "frames": 799,
+    "loop": true,
+    "delivered_fps": 6.27,
+    "stream_seconds": 127.28,
+    "max_gap_s": 7.244,
+    "p95_gap_s": 0.381,
+    "median_people": 8,
+    "frames_with_people": 799,
+    "normal_mean_message_kb": 109.96,
+    "telemetry_mean_message_kb": 1.17,
+    "one_byte_check": true,
+    "bundle_bytes": 34993016
+  }
+]

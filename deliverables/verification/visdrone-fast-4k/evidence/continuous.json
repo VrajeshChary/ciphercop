@@ -1,0 +1,6 @@
+{
+  "frames": 600,
+  "wall_seconds": 49.68509510000149,
+  "fps": 12.076056185308218,
+  "backend": "edgefirst-yolov8s-openvino-int8-cpu"
+}

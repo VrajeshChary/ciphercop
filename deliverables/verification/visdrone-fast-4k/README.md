@@ -24,6 +24,29 @@ Every per-annotation hit and false-positive count reproduced the frozen release.
 
 The 4K run reproduced 467 true positives, 415 false positives and 741 misses. Track 26 retained **18/155** unoccluded and **0/145** heavily occluded matches. All five previously recovered frames (473, 499–501 and 521) remained matched. [Full metrics](metrics.json) · [4K per-annotation results](uav0000268_05773_v/labeled-people.csv)
 
+## 4K timing by run order
+
+| Order | Frozen FPS | Candidate FPS |
+|---|---:|---:|
+| Frozen first | 11.71 | 11.84 |
+| Candidate first | 10.28 | 11.61 |
+| Pooled across both runs | 10.95 | 11.72 |
+
+Both versions reproduced all 1,208 4K annotation outcomes across the two run orders. Pooled FPS divides the 1,200 processed frames by combined processing time. [Reverse-order metrics](evidence/reversed/metrics.json)
+
+A separate continuous replay processed frames 1–600 in **49.69 seconds (12.08 FPS)**. It timed the whole loop without annotation-scoring pauses and required the EdgeFirst CPU backend on every frame. [Continuous wall time](evidence/continuous.json)
+
+## Night timing
+
+| Clip | Main FPS | Reverse-order FPS | Confirmation FPS | Pooled FPS |
+|---|---:|---:|---:|---:|
+| Night crossing | 10.33 → 11.12 | 10.10 → 8.08 | 10.91 → 10.00 | 10.43 → 9.56 |
+| Test-dev night intersection | 16.94 → 12.08 | 15.49 → 17.14 | Not run | 16.18 → 14.17 |
+
+Both night clips reproduced every annotation outcome. The measured night throughput varied by run, and the pooled timings do not establish FPS retention. The UHD prefetch and parallel motion scheduling apply only to UHD replay. [Reverse-order runs](evidence/reversed/metrics.json) · [Night confirmation](evidence/night-confirmation/metrics.json)
+
+The final Python suite passed **73 tests**. [Test output](evidence/pytest.log)
+
 ## Reproduce
 
 The frozen baseline is the implementation at commit `59e1e22`. The patch and checksum registration restore the exact files even when checkout line endings differ. The locally cached JPEGs and original annotation files are required.

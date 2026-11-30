@@ -44,6 +44,7 @@ interface Props {
   activeTab: 'operations' | 'alerts' | 'vault' | 'watchlist';
   onSelectTab: (tab: 'operations' | 'alerts' | 'vault' | 'watchlist') => void;
   pendingAlertsCount: number;
+  activeVideo?: string;
   onSourceChanged?: () => void;
   onResetDemo?: () => void;
   onNotify?: (type: 'success' | 'warning' | 'error', message: string) => void;
@@ -69,6 +70,7 @@ export const TopCommandBar: React.FC<Props> = ({
   activeTab,
   onSelectTab,
   pendingAlertsCount,
+  activeVideo,
   onSourceChanged,
   onResetDemo,
   onNotify,
@@ -84,6 +86,12 @@ export const TopCommandBar: React.FC<Props> = ({
   const [sourceError, setSourceError] = useState('');
   const [isUploading, setIsUploading] = useState(false);
   const [isSwitchingSource, setIsSwitchingSource] = useState(false);
+
+  useEffect(() => {
+    if (activeVideo && !isSwitchingSource && activeVideo !== activeSource) {
+      setActiveSource(activeVideo);
+    }
+  }, [activeVideo, activeSource, isSwitchingSource]);
   const [isTogglingFlow, setIsTogglingFlow] = useState(false);
   const [isTogglingGeofence, setIsTogglingGeofence] = useState(false);
   const [isChangingVision, setIsChangingVision] = useState(false);
@@ -397,7 +405,7 @@ export const TopCommandBar: React.FC<Props> = ({
                 <span className="font-semibold text-slate-900 text-xs tracking-tight whitespace-nowrap">GarudaSense</span>
                 <span
                   title={missionId}
-                  className="hidden xl:inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-mono tabular-nums font-medium bg-blue-50 text-blue-700 border border-blue-200"
+                  className="hidden 2xl:inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-mono tabular-nums font-medium bg-blue-50 text-blue-700 border border-blue-200"
                 >
                   <span className="max-w-[104px] truncate">{missionId}</span>
                   <CopyButton value={missionId} label="Mission ID" className="!border-blue-200" />
@@ -406,7 +414,7 @@ export const TopCommandBar: React.FC<Props> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-1 bg-slate-50 border border-slate-200 px-1.5 py-1 rounded-md text-[11px] min-w-0">
+          <div className="flex items-center gap-1 bg-slate-50 border border-slate-200 px-1.5 py-1 rounded-md text-[11px] shrink-0">
             <Video className="w-3.5 h-3.5 text-blue-600 shrink-0" />
             {sourceError && (
               <span role="alert" title={sourceError} className="text-red-700 truncate max-w-[80px]">
@@ -419,7 +427,7 @@ export const TopCommandBar: React.FC<Props> = ({
               disabled={isSwitchingSource || isUploading}
               aria-busy={isSwitchingSource}
               title={activeSource || 'Select media source'}
-              className="bg-transparent text-[11px] text-slate-800 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 rounded cursor-pointer w-[112px] xl:w-[120px] 2xl:w-[172px] pr-1 truncate disabled:opacity-50"
+              className="bg-transparent text-[11px] text-slate-800 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 rounded cursor-pointer w-[150px] 2xl:w-[185px] pr-1 truncate disabled:opacity-50"
             >
               {sources.map((s) => (
                 <option key={s.filename} value={s.filename}>

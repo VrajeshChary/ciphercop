@@ -148,9 +148,9 @@ stream_state: Dict[str, Any] = {
 }
 
 RESPONDER_UNITS: List[Dict[str, Any]] = [
-    {"unit_id": "FRV-HYD-112-04", "unit_type": "FRV", "lat": 17.4215, "lon": 78.4775, "speed_kmh": 35.0},
-    {"unit_id": "2W-BLUECOLT-19", "unit_type": "Two-Wheeler", "lat": 17.4258, "lon": 78.4702, "speed_kmh": 45.0},
-    {"unit_id": "2W-BLUECOLT-27", "unit_type": "Two-Wheeler", "lat": 17.4162, "lon": 78.4648, "speed_kmh": 45.0},
+    {"unit_id": "FRV-HYD-112-04", "unit_type": "FRV", "lat": 17.4239, "lon": 78.4858, "speed_kmh": 35.0},
+    {"unit_id": "2W-BLUECOLT-19", "unit_type": "Two-Wheeler", "lat": 17.4266, "lon": 78.4633, "speed_kmh": 45.0},
+    {"unit_id": "2W-BLUECOLT-27", "unit_type": "Two-Wheeler", "lat": 17.4112, "lon": 78.4718, "speed_kmh": 45.0},
 ]
 
 

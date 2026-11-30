@@ -142,6 +142,8 @@ def _run_playwright_e2e(base_url: str) -> None:
             expect(canvas).to_be_visible()
             assert canvas.bounding_box()["height"] >= 350
             expect(page.get_by_text("Offline Vector Renderer Fallback")).to_have_count(0)
+            expect(page.get_by_text("Demo responder units", exact=True)).to_have_count(1)
+            expect(page.get_by_text("Watchlist comparison uses clothing color.", exact=False)).to_be_visible()
             print(f"{tag}: live video and offline map rendered without horizontal overflow")
 
             if tag == "1080p":

@@ -613,7 +613,8 @@ class RealVideoCVPipeline:
     def __init__(self, video_source: Union[str, int] = "backend/media/surveillance_sample_1.mp4",
                  weights_path: str = str(Path(__file__).resolve().parent.parent / "models" / "yolov8n.pt"),
                  inference_size: Optional[int] = None):
-        self.lock = threading.Lock()
+        self.lock = threading.RLock()
+        self._rtsp_retry_at: Optional[float] = None
         self.video_source = video_source
         self.weights_path = weights_path
         self.inference_size = inference_size
@@ -723,6 +724,7 @@ class RealVideoCVPipeline:
                 self.cap.release()
                 self.cap = None
             self.pending_frame = None
+            self._rtsp_retry_at = None
             if shutdown_workers and self.motion_worker is not None:
                 self.motion_worker.shutdown(wait=False, cancel_futures=True)
                 self.motion_worker = None
@@ -735,7 +737,8 @@ class RealVideoCVPipeline:
         self._stop_reader()
         if self.cap is None or not self.cap.isOpened():
             return
-        q: queue.Queue = queue.Queue(maxsize=2)
+        live_rtsp = self._is_rtsp(self.video_source)
+        q: queue.Queue = queue.Queue(maxsize=1 if live_rtsp else 2)
         stop = threading.Event()
         cap = self.cap
 
@@ -748,7 +751,7 @@ class RealVideoCVPipeline:
                         break
                     raise
                 tracking_frame = None
-                if ok and frame is not None and self.aerial_person_detector is not None:
+                if ok and frame is not None and not live_rtsp and self.aerial_person_detector is not None:
                     height, width = frame.shape[:2]
                     if max(height, width) >= 3200 and min(height, width) >= 1600:
                         # The detector and preview need exactly this raster.
@@ -756,10 +759,16 @@ class RealVideoCVPipeline:
                         tracking_frame = _tracking_image(frame)
                 while not stop.is_set():
                     try:
-                        q.put((ok, frame, tracking_frame), timeout=0.05)
+                        q.put((ok, frame, tracking_frame), timeout=0 if live_rtsp else 0.05)
                         break
                     except queue.Full:
-                        continue
+                        if live_rtsp:
+                            # A fresh live image is more useful than a backlog.
+                            # File replay still delivers every decoded frame.
+                            try:
+                                q.get_nowait()
+                            except queue.Empty:
+                                pass
                 if not ok:
                     break
 
@@ -783,9 +792,14 @@ class RealVideoCVPipeline:
         capture_source = int(source) if isinstance(source, str) and source.isdigit() else source
 
         def _try_open():
-            if isinstance(capture_source, str) and capture_source.lower().startswith("rtsp"):
-                os.environ.setdefault("OPENCV_FFMPEG_CAPTURE_OPTIONS", "rtsp_transport;tcp|stimeout;3000000")
-            cap_cand = cv2.VideoCapture(capture_source)
+            if self._is_rtsp(capture_source):
+                os.environ.setdefault("OPENCV_FFMPEG_CAPTURE_OPTIONS", "rtsp_transport;tcp")
+                cap_cand = cv2.VideoCapture(capture_source, cv2.CAP_FFMPEG, [
+                    cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, 2000,
+                    cv2.CAP_PROP_READ_TIMEOUT_MSEC, 2000,
+                ])
+            else:
+                cap_cand = cv2.VideoCapture(capture_source)
             ok_read, frame0 = cap_cand.read()
             if not ok_read or frame0 is None:
                 cap_cand.release()
@@ -826,6 +840,7 @@ class RealVideoCVPipeline:
             if self.motion_worker is None and self.aerial_person_detector is not None:
                 self.motion_worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="crowd-motion")
             self.cap = candidate
+            self._rtsp_retry_at = None
             self.video_source = source
             self.pending_frame = first_frame
             self.prev_gray = None
@@ -846,6 +861,17 @@ class RealVideoCVPipeline:
             self._cached_motion = (None, None)
             self.total_frames = int(candidate.get(cv2.CAP_PROP_FRAME_COUNT))
             self.fps = float(candidate.get(cv2.CAP_PROP_FPS))
+
+    @staticmethod
+    def _is_rtsp(source):
+        return isinstance(source, str) and source.lower().startswith(("rtsp://", "rtsps://"))
+
+    def _mark_rtsp_disconnected(self):
+        self._stop_reader()
+        if self.cap is not None:
+            self.cap.release()
+            self.cap = None
+        self._rtsp_retry_at = time.monotonic() + 1.0
 
     def detect_pedestrians(self, frame: np.ndarray, *, measure_sharpness=True, tracking_frame=None) -> List[Dict[str, Any]]:
         """
@@ -1049,10 +1075,10 @@ class RealVideoCVPipeline:
 
         assigned: List[Optional[str]] = [None] * len(people)
         used_prev = set()
-        for flat_idx in np.argsort(-iou, axis=None):
+        scores = iou.ravel()
+        candidates = np.flatnonzero(scores >= 0.25)
+        for flat_idx in candidates[np.argsort(-scores[candidates], kind="stable")]:
             ci, pi = divmod(int(flat_idx), len(self._tracks))
-            if iou[ci, pi] < 0.25:
-                break
             if assigned[ci] is not None or pi in used_prev:
                 continue
             assigned[ci] = self._tracks[pi][0]
@@ -1084,7 +1110,17 @@ class RealVideoCVPipeline:
         """Process one decoded frame. A watchlist never identifies someone by color or box order."""
         collect_perf = stage_timings is not None
         with self.lock:
+            if self._rtsp_retry_at is not None:
+                if time.monotonic() < self._rtsp_retry_at:
+                    raise RuntimeError("RTSP feed interrupted; retry pending")
+                try:
+                    self.open_video(self.video_source, timeout_sec=3.0)
+                except (ValueError, TimeoutError, cv2.error) as exc:
+                    self._rtsp_retry_at = time.monotonic() + 1.0
+                    raise RuntimeError("RTSP feed interrupted; retry pending") from exc
             if self.cap is None or not self.cap.isOpened():
+                if self.cap is not None and self._is_rtsp(self.video_source):
+                    self._mark_rtsp_disconnected()
                 self._stop_reader()
                 raise RuntimeError("No readable video source")
             t_decode0 = time.perf_counter() if collect_perf else 0.0
@@ -1096,13 +1132,18 @@ class RealVideoCVPipeline:
                     self._start_reader()
             else:
                 if self._frame_queue is not None:
-                    ok, frame, tracking_frame = self._frame_queue.get(timeout=5.0)
+                    try:
+                        ok, frame, tracking_frame = self._frame_queue.get(timeout=5.0)
+                    except queue.Empty as exc:
+                        if self._is_rtsp(self.video_source):
+                            self._mark_rtsp_disconnected()
+                        raise RuntimeError("Timed out waiting for a decoded frame") from exc
                     if self.aerial_person_detector is None:
                         tracking_frame = None
                 else:
                     ok, frame = self.cap.read()
                     self._start_reader()
-                if not ok and self.total_frames > 0 and self.frame_index >= self.total_frames:
+                if not ok and not self._is_rtsp(self.video_source) and self.total_frames > 0 and self.frame_index >= self.total_frames:
                     self._stop_reader()
                     self.cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
                     ok, frame = self.cap.read()
@@ -1123,6 +1164,8 @@ class RealVideoCVPipeline:
                     if ok and frame is not None:
                         self._start_reader()
                 if not ok or frame is None:
+                    if self._is_rtsp(self.video_source):
+                        self._mark_rtsp_disconnected()
                     raise RuntimeError("Video frame could not be decoded")
             if collect_perf:
                 stage_timings["decode_ms"] = (time.perf_counter() - t_decode0) * 1000.0
@@ -1195,7 +1238,7 @@ class RealVideoCVPipeline:
                 blur_score=people[0].get("laplacian_var") if people else None,
             )
 
-            track_ids = self._assign_tracks(people) if (watchlist or geofence_enabled) else [f"TRK-{i + 1:03d}" for i in range(len(people))]
+            track_ids = self._assign_tracks(people)
             active_id_set = set(track_ids)
             for stale_id in list(self._trails.keys()):
                 if stale_id not in active_id_set:

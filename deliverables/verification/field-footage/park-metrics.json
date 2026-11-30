@@ -1,0 +1,21 @@
+[
+  {
+    "file": "park-walkway-1080p.mp4",
+    "sha256": "6d561997a0382317730e2fee4447313810320bebaed750914f8585637e7a9c6c",
+    "source_width": 1920,
+    "source_height": 1080,
+    "source_fps": 29.97002997002997,
+    "frames": 510,
+    "loop": true,
+    "delivered_fps": 10.26,
+    "stream_seconds": 49.62,
+    "max_gap_s": 0.527,
+    "p95_gap_s": 0.189,
+    "median_people": 17.0,
+    "frames_with_people": 510,
+    "normal_mean_message_kb": 91.93,
+    "telemetry_mean_message_kb": 1.17,
+    "one_byte_check": true,
+    "bundle_bytes": 30468125
+  }
+]

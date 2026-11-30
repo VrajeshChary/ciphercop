@@ -40,122 +40,65 @@ plt.rcParams.update({
 })
 
 
-def make_quality_gate_chart() -> None:
-    """Donut pair showing real FRT crop suppression vs HSV Re-ID pass rate on VisDrone."""
-    fig, axes = plt.subplots(1, 2, figsize=(7.4, 3.8), dpi=300, facecolor=BG)
-    datasets = [
-        ("VisDrone-0086\nCourt Crowd (5,343 crops)", 63.48, 36.52),
-        ("VisDrone-0339\nUrban Crossing (3,020 crops)", 90.99, 9.01),
-    ]
-    for ax, (title, suppressed, passed) in zip(axes, datasets):
-        ax.set_facecolor(BG)
-        wedges, _ = ax.pie(
-            [suppressed, passed],
-            colors=[CRIMSON, COBALT],
-            startangle=90,
-            counterclock=False,
-            wedgeprops={"width": 0.36, "edgecolor": BG, "linewidth": 3},
-        )
-        ax.text(0, 0.06, f"{suppressed:.1f}%", ha="center", va="center", fontsize=17, fontweight="bold", color=CRIMSON)
-        ax.text(0, -0.22, "Blocked from\nFRT", ha="center", va="center", fontsize=8.5, fontweight="bold", color=MUTED)
-        ax.set_title(title, fontsize=10, fontweight="bold", color=INK, pad=8)
+FIELD = ROOT / "deliverables" / "verification" / "field-flight"
 
-    legend_handles = [
-        patches.Patch(facecolor=CRIMSON, label="Suppressed -> HSV Torso Re-ID (<40px / Blur / Pitch)"),
-        patches.Patch(facecolor=COBALT, label="Quality Gate Passed (Usable Biometric Geometry)"),
-    ]
-    fig.legend(
-        handles=legend_handles,
-        loc="lower center",
-        ncol=1,
-        frameon=True,
-        facecolor=CARD,
-        edgecolor=BORDER,
-        fontsize=8.5,
-        bbox_to_anchor=(0.5, 0.01),
-    )
-    fig.subplots_adjust(left=0.04, right=0.96, top=0.84, bottom=0.22, wspace=0.14)
-    fig.savefig(OUT_DIR / "chart_quality_gate.png", dpi=300, facecolor=BG)
+
+def _flight_metrics():
+    uploads = json.loads((FIELD / "upload-metrics.json").read_text(encoding="utf-8"))
+    live = json.loads((FIELD / "live-metrics.json").read_text(encoding="utf-8"))
+    return uploads, live
+
+
+def make_quality_gate_chart() -> None:
+    fig, ax = plt.subplots(figsize=(7.4, 3.8), dpi=300, facecolor=BG)
+    ax.axis("off")
+    ax.text(.5, .90, "Person-crop quality checks", ha="center", fontsize=16, fontweight="bold")
+    for i, (heading, value) in enumerate((("Crop size", "At least 40 × 40 px"),
+                                           ("Sharpness", "Laplacian variance ≥ 65"),
+                                           ("Gimbal pitch", "Known and within ±45°"))):
+        y = .68 - i * .21
+        ax.text(.08, y, heading, fontsize=13, color=COBALT, fontweight="bold")
+        ax.text(.49, y, value, fontsize=13)
+    ax.text(.08, .05, "The build does not identify people by face.", fontsize=10, color=MUTED)
+    fig.savefig(OUT_DIR / "chart_quality_gate.png", facecolor=BG)
     plt.close(fig)
 
 
 def make_latency_chart() -> None:
-    """Horizontal breakdown from scripts/profile_pipeline.py (150 frames, VisDrone-0086)."""
-    stages = [
-        "Async Decode & Flow Wait\n(Worker Overlapped)",
-        "Privacy Gaussian Blur\n(In-Place Display Buffer)",
-        "JPEG Encode\n(Quality=70 Stream)",
-        "IoU Tracking + Gate\n+ HSV Torso Re-ID",
-        "HUD Overlay + Flow Grid\n+ Row-Mask Labels",
-        "OpenVINO INT8 YOLOv8s\nInference (+ LK Propagate)",
-    ]
-    ms_vals = [0.075, 0.485, 0.959, 1.716, 3.376, 17.583]
-    pct_vals = [0.3, 2.0, 3.9, 7.1, 13.9, 72.3]
-    colors = [EMERALD, EMERALD, SKY, SKY, AMBER, COBALT]
-
+    uploads, live = _flight_metrics()
+    labels = ["Park file, 1,353 frames", "Street file, 799 frames", "Street over local RTSP"]
+    fps = [r["delivered_fps"] for r in uploads] + [live["delivered_fps_before_cut"]]
     fig, ax = plt.subplots(figsize=(7.6, 4.3), dpi=300, facecolor=BG)
-    ax.set_facecolor(CARD)
-    y = np.arange(len(stages))
-    bars = ax.barh(y, ms_vals, color=colors, height=0.58, edgecolor="none", zorder=3)
-
-    ax.set_yticks(y)
-    ax.set_yticklabels(stages, fontsize=8.8, fontweight="bold", color=INK)
-    ax.set_xlabel("Average Latency (ms / frame)", fontsize=9.8, fontweight="bold", color=INK)
-    ax.set_title("150-Frame CPU Frame Budget: 24.33 ms Total (41.10 FPS)", fontsize=11, fontweight="bold", color=INK, pad=12)
-    ax.set_xlim(0, 23.0)
-    ax.grid(axis="x", color=GRID, linestyle="--", linewidth=0.9, zorder=0)
-    ax.spines["top"].set_visible(False)
-    ax.spines["right"].set_visible(False)
-
-    for bar, ms, pct in zip(bars, ms_vals, pct_vals):
-        ax.text(
-            ms + 0.35,
-            bar.get_y() + bar.get_height() / 2.0,
-            f"{ms:.2f} ms  ({pct:.1f}%)",
-            va="center",
-            ha="left",
-            fontsize=8.8,
-            fontweight="bold",
-            color=INK,
-        )
-
+    bars = ax.barh(labels, fps, color=[COBALT, SKY, EMERALD], height=.55)
+    ax.bar_label(bars, fmt="%.2f FPS", padding=6, color=INK, fontweight="bold")
+    ax.invert_yaxis()
+    ax.set_xlim(0, 12)
+    ax.set_xlabel("Annotated frames delivered per second")
+    ax.set_title("Local WebSocket delivery, including JPEG encoding", fontsize=12, fontweight="bold")
+    ax.grid(axis="x", alpha=.25)
     fig.tight_layout()
-    fig.savefig(OUT_DIR / "chart_latency_budget.png", dpi=300, facecolor=BG)
+    fig.savefig(OUT_DIR / "chart_latency_budget.png", facecolor=BG)
     plt.close(fig)
 
 
 def make_bandwidth_chart() -> None:
-    """Log-scale bandwidth comparison from verified live WebSocket replay run."""
-    clips = ["VisDrone-0086\n(Court Crowd)", "VisDrone-0339\n(Urban Crossing)"]
-    full_hd = [1309.22, 927.20]
-    low_bw = [11.73, 12.00]
-
-    x = np.arange(len(clips))
-    width = 0.33
-
+    uploads, _ = _flight_metrics()
+    full = [r["normal_mean_message_kb"] for r in uploads]
+    low = [r["telemetry_mean_message_kb"] for r in uploads]
+    x = np.arange(len(uploads))
     fig, ax = plt.subplots(figsize=(6.8, 4.1), dpi=300, facecolor=BG)
-    ax.set_facecolor(CARD)
-    b1 = ax.bar(x - width / 2, full_hd, width, label="Full Video JPEG + Telemetry", color=CRIMSON, zorder=3)
-    b2 = ax.bar(x + width / 2, low_bw, width, label="4G Telemetry-Only Mode (Hotkey L)", color=COBALT, zorder=3)
-
+    left = ax.bar(x - .18, full, .36, label="JPEG + telemetry", color=CRIMSON)
+    right = ax.bar(x + .18, low, .36, label="Telemetry only", color=COBALT)
     ax.set_yscale("log")
-    ax.set_ylim(2, 6000)
-    ax.set_xticks(x)
-    ax.set_xticklabels(clips, fontsize=9.5, fontweight="bold", color=INK)
-    ax.set_ylabel("WebSocket Payload (kB/s, log scale)", fontsize=9.5, fontweight="bold", color=INK)
-    ax.set_title("Measured Live WebSocket Stream Bandwidth", fontsize=11, fontweight="bold", color=INK, pad=12)
-    ax.grid(axis="y", which="both", color=GRID, linestyle=":", linewidth=0.85, zorder=0)
-    ax.spines["top"].set_visible(False)
-    ax.spines["right"].set_visible(False)
-    ax.legend(frameon=True, facecolor=CARD, edgecolor=BORDER, fontsize=8.5, loc="upper right")
-
-    for bar, val in zip(b1, full_hd):
-        ax.text(bar.get_x() + bar.get_width() / 2, val * 1.18, f"{val:,.0f} kB/s", ha="center", va="bottom", fontsize=9, fontweight="bold", color=CRIMSON)
-    for bar, val, full in zip(b2, low_bw, full_hd):
-        ax.text(bar.get_x() + bar.get_width() / 2, val * 1.25, f"{val:.2f} kB/s\n(-{100 * (1 - val / full):.1f}%)", ha="center", va="bottom", fontsize=8.5, fontweight="bold", color=EMERALD)
-
+    ax.set_ylim(.65, 550)
+    ax.set_xticks(x, ["Park flight", "Street flight"])
+    ax.set_ylabel("Mean payload per message (kB, log scale)")
+    ax.set_title("Measured WebSocket payload per message", fontsize=11, fontweight="bold")
+    ax.bar_label(left, fmt="%.2f", padding=4, color=INK)
+    ax.bar_label(right, fmt="%.2f", padding=4, color=INK)
+    ax.legend(loc="upper right")
     fig.tight_layout()
-    fig.savefig(OUT_DIR / "chart_bandwidth_savings.png", dpi=300, facecolor=BG)
+    fig.savefig(OUT_DIR / "chart_bandwidth_savings.png", facecolor=BG)
     plt.close(fig)
 
 
@@ -212,13 +155,13 @@ def make_architecture_diagram() -> None:
     tiers = [
         {
             "x": 1.6, "w": 21.8, "color": COBALT, "title": "1 · EDGE CV WORKER",
-            "sub": "100% Offline Intel CPU",
+            "sub": "Local Intel CPU",
             "items": [
                 "OpenVINO INT8 YOLOv8s",
-                "3-Point Biometric Gate",
+                "Person Crop Quality Check",
                 "16x8 HSV Torso Re-ID",
                 "3rd-Frame Optical Flow",
-                "Night CLAHE / Thermal",
+                "Contrast / False Color",
                 "By-Default RAM Blur",
             ],
         },
@@ -231,18 +174,18 @@ def make_architecture_diagram() -> None:
                 "10s Alert Deduplication",
                 "Magic-Byte Validation",
                 "X-Request-ID Tracing",
-                "RTSP 3s Auto-Fallback",
+                "RTSP Recovery",
             ],
         },
         {
             "x": 51.6, "w": 21.8, "color": AMBER, "title": "3 · VAULT & CAP v1.2",
-            "sub": "Forensics & Legal Gate",
+            "sub": "Integrity and Review",
             "items": [
                 "SQLite WAL + FK State",
                 "Atomic fsync BSA-63 Seal",
-                "SHA-256 + Merkle Proof",
+                "SHA-256 Bundle Digest",
                 "HITL Guard (HTTP 409)",
-                "Dial-112 CAP v1.2 XML",
+                "Local CAP v1.2 Export",
                 "1-Click DPDP PII Purge",
             ],
         },
@@ -252,9 +195,9 @@ def make_architecture_diagram() -> None:
             "items": [
                 "50/50 Live Feed + Radar",
                 "Offline RFC 7946 GIS",
-                "Nearest FRV / 2W Routing",
+                "Example Responder Routes",
                 "Cross-Drone Handover",
-                "~12 kB/s Telemetry-Only",
+                "Telemetry-Only Mode",
                 "Web Audio Tactile Cues",
             ],
         },

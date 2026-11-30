@@ -1,5 +1,7 @@
+from threading import Event
 from unittest.mock import Mock
 
+import cv2
 import numpy as np
 import pytest
 import torch
@@ -23,6 +25,63 @@ def test_uhd_reader_prefetches_tracking_pixels_in_frame_order(tmp_path):
         np.testing.assert_array_equal(tracking, _tracking_image(original))
         assert pipe._frame_queue.get(timeout=5) == (False, None, None)
     finally:
+        pipe.close()
+
+
+def test_rtsp_eof_reopens_same_source_and_stop_cancels_retry(tmp_path, monkeypatch):
+    pipe = RealVideoCVPipeline(str(tmp_path / "missing.mp4"), str(tmp_path / "missing.pt"))
+    pipe.detect_pedestrians = Mock(return_value=[])
+    source = "rtsp://127.0.0.1/example"
+    frame = np.zeros((180, 320, 3), np.uint8)
+    first, recovered = [
+        Mock(read=Mock(side_effect=[(True, frame), (False, None)]), get=Mock(return_value=0))
+        for _ in range(2)
+    ]
+    capture = Mock(side_effect=[first, recovered])
+    monkeypatch.setattr(cv2, "VideoCapture", capture)
+    monkeypatch.setenv("OPENCV_FFMPEG_CAPTURE_OPTIONS", "rtsp_transport;tcp")
+    try:
+        pipe.open_video(source)
+        pipe.process_next_frame({}, {})
+        with pytest.raises(RuntimeError, match="could not be decoded"):
+            pipe.process_next_frame({}, {})
+        first.release.assert_called_once()
+        pipe._rtsp_retry_at = 0
+        _, _, crowd, _ = pipe.process_next_frame({}, {})
+        assert crowd["source_frame"] == 1
+        assert [call.args[0] for call in capture.call_args_list] == [source, source]
+        with pytest.raises(RuntimeError, match="could not be decoded"):
+            pipe.process_next_frame({}, {})
+    finally:
+        pipe.close()
+    with pytest.raises(RuntimeError, match="No readable video source"):
+        pipe.process_next_frame({}, {})
+    assert capture.call_count == 2
+
+
+def test_rtsp_reader_keeps_the_latest_frame_when_consumer_is_slow(tmp_path):
+    pipe = RealVideoCVPipeline(str(tmp_path / "missing.mp4"), str(tmp_path / "missing.pt"))
+    pipe.video_source = "rtsp://127.0.0.1/example"
+    frames = [np.full((180, 320, 3), n, np.uint8) for n in range(3)]
+    ready, shutdown = Event(), Event()
+    source = iter(frames)
+
+    def read():
+        frame = next(source, None)
+        if frame is not None:
+            return True, frame
+        ready.set()
+        shutdown.wait(timeout=5)
+        return False, None
+
+    pipe.cap = Mock(read=read)
+    pipe._start_reader()
+    try:
+        assert ready.wait(timeout=5)
+        ok, frame, tracking_frame = pipe._frame_queue.get(timeout=5)
+        assert ok and frame is frames[-1] and tracking_frame is None
+    finally:
+        shutdown.set()
         pipe.close()
 
 

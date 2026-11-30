@@ -11,10 +11,7 @@ import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import type { LiveTelemetryFrame } from '../types';
 import {
   CALIBRATED_RESPONDER_UNITS,
-  HUSSAIN_SAGAR_WATER,
-  HYDERABAD_ARTERIAL_ROADS,
   HYDERABAD_LANDMARKS,
-  TACTICAL_GRATICULE,
 } from '../data/hyderabad_offline_basemap';
 import {
   Navigation,
@@ -27,7 +24,7 @@ import { CopyableCoords } from './CopyButton';
 setWorkerUrl(maplibreWorkerUrl);
 
 const EMPTY_TARGETS: LiveTelemetryFrame['targets'] = [];
-const DEFAULT_CENTER: [number, number] = [78.4645, 17.4200];
+const DEFAULT_CENTER: [number, number] = [78.4660, 17.4215];
 
 interface Props {
   currentFrame: LiveTelemetryFrame | null;
@@ -56,82 +53,22 @@ export const GeospatialMap: React.FC<Props> = ({ currentFrame }) => {
     const offlineTacticalStyle: StyleSpecification = {
       version: 8,
       sources: {
-        'tactical-graticule': {
-          type: 'geojson',
-          data: TACTICAL_GRATICULE,
-        },
-        'hussain-sagar-water': {
-          type: 'geojson',
-          data: HUSSAIN_SAGAR_WATER,
-        },
-        'hyderabad-roads': {
-          type: 'geojson',
-          data: HYDERABAD_ARTERIAL_ROADS,
+        'hyderabad-raster': {
+          type: 'raster',
+          tiles: ['/map-tiles/{z}/{x}/{y}.png'],
+          tileSize: 256,
+          minzoom: 12,
+          maxzoom: 15,
+          attribution: 'Map © Esri (offline bundle)',
         },
       },
       layers: [
         {
-          id: 'offline-tactical-bg',
-          type: 'background',
+          id: 'hyderabad-raster-layer',
+          type: 'raster',
+          source: 'hyderabad-raster',
           paint: {
-            'background-color': '#0b1220',
-          },
-        },
-        {
-          id: 'tactical-graticule-lines',
-          type: 'line',
-          source: 'tactical-graticule',
-          paint: {
-            'line-color': '#1e293b',
-            'line-width': 0.8,
-            'line-opacity': 0.55,
-          },
-        },
-        {
-          id: 'hussain-sagar-fill',
-          type: 'fill',
-          source: 'hussain-sagar-water',
-          paint: {
-            'fill-color': '#0f2238',
-            'fill-opacity': 0.96,
-          },
-        },
-        {
-          id: 'hussain-sagar-outline',
-          type: 'line',
-          source: 'hussain-sagar-water',
-          paint: {
-            'line-color': '#2563eb',
-            'line-width': 1.75,
-            'line-opacity': 0.75,
-          },
-        },
-        {
-          id: 'hyderabad-arterial-roads-casing',
-          type: 'line',
-          source: 'hyderabad-roads',
-          layout: {
-            'line-cap': 'round',
-            'line-join': 'round',
-          },
-          paint: {
-            'line-color': '#1e293b',
-            'line-width': 4.5,
-            'line-opacity': 0.9,
-          },
-        },
-        {
-          id: 'hyderabad-arterial-roads',
-          type: 'line',
-          source: 'hyderabad-roads',
-          layout: {
-            'line-cap': 'round',
-            'line-join': 'round',
-          },
-          paint: {
-            'line-color': '#64748b',
-            'line-width': 2.25,
-            'line-opacity': 0.95,
+            'raster-opacity': 1.0,
           },
         },
       ],
@@ -148,9 +85,12 @@ export const GeospatialMap: React.FC<Props> = ({ currentFrame }) => {
         container: mapContainerRef.current,
         style: offlineTacticalStyle,
         center: initCenter,
-        zoom: 13.2,
-        pitch: 28,
+        zoom: 13.0,
+        pitch: 0,
         bearing: 0,
+        minZoom: 12,
+        maxZoom: 15.5,
+        maxBounds: [[78.425, 17.395], [78.505, 17.455]],
         attributionControl: false,
       });
     } catch (err: unknown) {
@@ -423,14 +363,14 @@ export const GeospatialMap: React.FC<Props> = ({ currentFrame }) => {
     if (drone) {
       mapRef.current.flyTo({
         center: [drone.lon, drone.lat],
-        zoom: 16.0,
+        zoom: 15.0,
         bearing: drone.yaw_deg ?? 0,
         speed: 1.2
       });
     } else {
       mapRef.current.flyTo({
         center: DEFAULT_CENTER,
-        zoom: 13.2,
+        zoom: 13.5,
         bearing: 0,
         speed: 1.2
       });
@@ -441,7 +381,7 @@ export const GeospatialMap: React.FC<Props> = ({ currentFrame }) => {
     if (!mapRef.current) return;
     mapRef.current.flyTo({
       center: DEFAULT_CENTER,
-      zoom: 13.2,
+      zoom: 13.5,
       bearing: 0,
       speed: 1.2
     });
@@ -459,7 +399,7 @@ export const GeospatialMap: React.FC<Props> = ({ currentFrame }) => {
           <Navigation className="w-4 h-4 text-blue-600 shrink-0" />
           <span className="font-semibold text-slate-800 truncate">MapLibre GL Tactical GIS</span>
           <span className="hidden xl:inline-block px-2 py-0.5 rounded text-[10px] font-medium bg-slate-100 text-slate-700 border border-slate-200">
-            Offline Vector · WGS84 Homography
+            Offline Raster · WGS84 TMS
           </span>
           <span className="xl:hidden px-1.5 py-0.5 rounded text-[10px] font-medium bg-slate-100 text-slate-700 border border-slate-200">
             Offline WGS84
@@ -519,9 +459,8 @@ export const GeospatialMap: React.FC<Props> = ({ currentFrame }) => {
           </div>
         )}
 
-        {/* Bottom-Left Compact Recenter Controls & Tiny Map Legend */}
-        <div className="absolute bottom-2.5 left-2.5 z-10 flex flex-col items-start gap-1.5 w-[228px] max-w-[calc(100%-20px)]">
-          <div className="flex items-center gap-1 flex-wrap">
+        {/* Bottom-Left Compact Recenter Controls */}
+        <div className="absolute bottom-2.5 left-2.5 z-10 flex items-center gap-1 flex-wrap">
             <button
               type="button"
               onClick={handleCenterUav}
@@ -543,9 +482,10 @@ export const GeospatialMap: React.FC<Props> = ({ currentFrame }) => {
                 TGICCC
               </button>
             )}
-          </div>
+        </div>
 
-          <div className="w-full bg-slate-950/80 backdrop-blur-sm px-2.5 py-2 rounded-md border border-slate-700/70 shadow-md text-[10px] select-none text-slate-200">
+        {/* Bottom-Right Map Legend (clear of south shore markers) */}
+        <div className="absolute bottom-2.5 right-2.5 z-10 w-[196px] bg-slate-950/85 backdrop-blur-sm px-2.5 py-2 rounded-md border border-slate-700/70 shadow-md text-[10px] select-none text-slate-200">
             <div className="font-semibold uppercase tracking-wider text-slate-400 text-[9px] mb-1.5 flex items-center justify-between">
               <span>Map Legend</span>
               <span className="font-mono tabular-nums text-slate-500">
@@ -577,7 +517,7 @@ export const GeospatialMap: React.FC<Props> = ({ currentFrame }) => {
                     <span className="w-2 h-2 rounded-[2px] bg-emerald-500 border border-emerald-300" />
                     <span className="w-2 h-2 rounded-[2px] bg-amber-400 border border-amber-200" />
                   </span>
-                  <span className="truncate">Dial-112 FRV/2W Units</span>
+                  <span className="truncate">Demo responder units</span>
                 </div>
                 <span className="font-mono tabular-nums text-emerald-300 min-w-[24px] text-right">
                   {CALIBRATED_RESPONDER_UNITS.length}
@@ -595,7 +535,6 @@ export const GeospatialMap: React.FC<Props> = ({ currentFrame }) => {
                 </span>
               </div>
             </div>
-          </div>
         </div>
 
       </div>

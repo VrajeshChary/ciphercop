@@ -1,0 +1,23 @@
+{
+  "local_transport": "Recorded moving-drone footage streamed via TCP RTSP",
+  "camera_reported_fps": 8.0,
+  "delivered_fps_before_cut": 3.05,
+  "buffered_messages_after_cut": 0,
+  "observed_receive_gap_s": 5,
+  "gateway_after_cut": "ok",
+  "automatic_recovery_s": 4.2,
+  "same_websocket": true,
+  "source_reselected": false,
+  "geo": {
+    "input": "Explicit test coordinates alongside recorded video; no real drone pose supplied",
+    "polygon_vertices": 5,
+    "projected_test_point_lon_lat": [
+      78.4740807,
+      17.4236866
+    ],
+    "held_last_valid_pose_on_gps_jump": true,
+    "accepted_valid_pose_after_gps_jump": true,
+    "face_gate_reason": "Steep aerial pitch (58.0\u00b0 > 45.0\u00b0)",
+    "live_object_source": "rtsp://127.0.0.1:58348/drone"
+  }
+}

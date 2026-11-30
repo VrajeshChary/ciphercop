@@ -1,0 +1,14 @@
+{
+  "before": {
+    "main_fps": 10.332837880198475,
+    "reversed_fps": 10.095156336177126,
+    "confirmation_fps": 10.908102809438565,
+    "pooled_fps": 10.434375757743174
+  },
+  "after": {
+    "main_fps": 11.120230195536966,
+    "reversed_fps": 8.077668808483466,
+    "confirmation_fps": 9.997549110838788,
+    "pooled_fps": 9.561789419315621
+  }
+}
