@@ -28,7 +28,7 @@ if exist ".venv\Scripts\python.exe" (
 
 if exist "scripts\preflight_tgiccc.py" (
     echo [2/4] Running TGICCC pre-flight verification...
-    %PY_CMD% scripts\preflight_tgiccc.py
+    %PY_CMD% scripts\preflight_tgiccc.py --no-server
     if errorlevel 1 (
         echo [ERROR] Pre-flight check failed. Resolve errors above before launching.
         pause

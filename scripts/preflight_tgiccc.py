@@ -177,16 +177,17 @@ def _check_zero_external_network() -> Tuple[bool, str]:
     return True, "No external script/style URLs in the dashboard entry HTML"
 
 
-def main() -> int:
+def main(include_live_server: bool = True) -> int:
     t0 = time.perf_counter()
     checks = [
         ("1. Python Env & Packages", _check_packages),
         ("2. Frontend Dist Assets", _check_frontend_dist),
         ("3. 4x Bundled Demo Videos", _check_bundled_videos),
         ("4. SQLite & Evidence Dir", _check_storage_writable),
-        ("5. Live Server HTTP 200", _check_live_server),
-        ("6. Local dashboard assets", _check_zero_external_network),
     ]
+    if include_live_server:
+        checks.append(("5. Live Server HTTP 200", _check_live_server))
+    checks.append(("6. Local dashboard assets", _check_zero_external_network))
 
     rows: List[Tuple[str, bool, str]] = []
     for label, fn in checks:
@@ -209,4 +210,6 @@ def main() -> int:
 if __name__ == "__main__":
     if sys.argv[1:] == ["--running"]:
         raise SystemExit(0 if running_gateway() else 1)
+    if sys.argv[1:] == ["--no-server"]:
+        raise SystemExit(main(include_live_server=False))
     raise SystemExit(main())
