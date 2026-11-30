@@ -1,7 +1,5 @@
 # GarudaSense Model Card & Ablation Study
 
-This ablation records earlier crop-quality and throughput measurements. The release uses the bundled INT8 export of upstream EdgeFirst VisDrone YOLOv8s. Its quality gate measures crop eligibility and the watchlist uses clothing color. GarudaSense has no face identity engine. See the release model provenance in `models/edgefirst_yolov8s_int8/README.md` and the full labeled evaluation in `deliverables/verification/visdrone-fast-4k/README.md` inside the source ZIP.
-
 **Model / Pipeline:** `edgefirst-yolov8s-openvino-int8-cpu` (INT8 OpenVINO on CPU) + Motion-Supported Pedestrian Verification + Farneback Optical-Flow Crowd Physics + Quality-Gated FRT/Re-ID  
 **Evaluation Hardware:** Intel Core i5-13450HX CPU (100% offline, zero cloud GPU)  
 **Reproducible Script:** [`scripts/run_ablation.py`](../scripts/run_ablation.py)

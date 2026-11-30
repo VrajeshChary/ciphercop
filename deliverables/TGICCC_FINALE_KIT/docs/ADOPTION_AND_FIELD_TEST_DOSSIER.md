@@ -1,7 +1,5 @@
 # GarudaSense — Post-Hackathon Adoption & Field-Test Dossier
 
-This is a proposed field-pilot plan. The verified release supports RTSP ingest and local CAP export. Device discovery, integration with agency systems and acceptance of evidence output remain field-pilot work. Use [the current demo playbook](JUDGE_QA_AND_STAGE_PITCH.md) for the features verified for submission.
-
 **System:** GarudaSense Edge-Native Aerial Intelligence & BSA-2023 Forensic Gateway  
 **Track:** CipherCop 2026 Track 1 (TGICCC / Hyderabad City Police) · Team Hacksmiths United  
 

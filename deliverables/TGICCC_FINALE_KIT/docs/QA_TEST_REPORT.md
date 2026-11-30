@@ -1,7 +1,5 @@
 # GarudaSense — QA & Verification Test Report
 
-This report records the November 29 test run. The submission release uses the revised deck and [current demo playbook](JUDGE_QA_AND_STAGE_PITCH.md). Its evidence PDF is an unsigned integrity report.
-
 **Timestamp:** 2026-11-29T15:55:41+05:30
 **Test Suites Executed:** `npm run build`, `python -m pytest -v`, `tests/verify_full_stack.py`, `POST /api/v1/demo/reset`, `tests/verify_video_replay.py`, `scripts/preflight_tgiccc.py`, Hostile Input Matrix, Headless Chromium CDP UI/Map QA (`1280×720` & `1920×1080`)
 **Overall Verdict:** **PASS** (`60/60` pytest, `10/10` full-stack, `4/4` replay clips, `6/6` preflight, `4/4` hostile rejections, `0` browser console/page/network errors)
